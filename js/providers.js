@@ -194,6 +194,11 @@
     cost: 'Free plan: 250 searches a month. Paid plans start around $25 a month. Sign up at serpapi.com, no approval needed.',
     url: 'https://serpapi.com/google-flights-api',
     async search(cat, q) {
+      if (q.trip === 'multi') {
+        const legs = resolveLegs(q.legs);
+        const j = await viaProxy('serpapi', multiParams(legs, q));
+        return { results: serpFlightList(j, q, 0), meta: {} };
+      }
       const from = Places.airport(q.from), to = Places.airport(q.to);
       if (!from || !to) throw new Error('Pick airports from the list (for example “Prague (PRG)”).');
       const j = await viaProxy('serpapi', {
@@ -201,26 +206,7 @@
         ...(q.trip === 'round' && q.ret ? { return_date: q.ret, type: '1' } : { type: '2' }),
         adults: String(q.adults || 1), currency: 'USD', hl: 'en',
       });
-      const all = [...(j.best_flights || []), ...(j.other_flights || [])];
-      const results = all.map((o) => {
-        const segs = o.flights || [];
-        const first = segs[0] || {}, last = segs[segs.length - 1] || {};
-        const nums = segs.map((s) => s.flight_number).join('+');
-        const ext = segs.flatMap((s) => s.extensions || []).concat(o.extensions || []);
-        const bag = ext.filter((e) => /bag/i.test(e));
-        return {
-          id: 'gf-' + hash(nums + first.departure_airport?.time).toString(36), cat: 'flight', provider: 'serpapi-flights', mode: 'live',
-          title: [...new Set(segs.map((s) => s.airline))].join(' + '), operator: [...new Set(segs.map((s) => s.airline))].join(' + '),
-          operatorLogo: o.airline_logo || first.airline_logo, flightNumbers: nums,
-          from: `${first.departure_airport?.name || ''} (${first.departure_airport?.id || ''})`, to: `${last.arrival_airport?.name || ''} (${last.arrival_airport?.id || ''})`,
-          depLocal: first.departure_airport?.time, arrLocal: last.arrival_airport?.time,
-          durMin: o.total_duration, transfers: Math.max(0, segs.length - 1), layovers: (o.layovers || []).map((l) => `${l.id} ${Math.round(l.duration / 60 * 10) / 10}h`),
-          price: o.price ?? null, priceNote: q.trip === 'round' ? 'Round trip, per traveller' : 'One way, per traveller',
-          baggage: bag.length ? bag.join(' · ') : null, cabin: first.travel_class,
-          bookUrl: (j.search_metadata && j.search_metadata.google_flights_url) || 'https://www.google.com/travel/flights', bookLabel: 'Google Flights',
-          matchKey: nums, params: { from: q.from, to: q.to, date: q.date, ret: q.ret, trip: q.trip, adults: q.adults },
-        };
-      }).filter((r) => r.price != null);
+      const results = serpFlightList(j, q, null);
       const pi = j.price_insights || null;
       const insights = pi ? {
         lowest: pi.lowest_price, level: pi.price_level, range: pi.typical_price_range,
@@ -228,7 +214,54 @@
       } : null;
       return { results, meta: { insights } };
     },
+    // Multi-city: flights for the next leg after the one picked in r. Costs one SerpApi search.
+    async next(r) {
+      const q = r.params;
+      const legs = resolveLegs(q.legs);
+      const j = await viaProxy('serpapi', Object.assign(multiParams(legs, q), { departure_token: r.multi.token }));
+      return serpFlightList(j, q, r.multi.leg + 1);
+    },
   };
+
+  // Multi-city legs: each needs a known airport and a date, in order.
+  function resolveLegs(legs) {
+    if (!legs || legs.length < 2) throw new Error('Add at least two flights.');
+    return legs.map((l, i) => {
+      const a = Places.airport(l.from), b = Places.airport(l.to);
+      if (!a || !b) throw new Error(`Flight ${i + 1}: pick airports from the list (for example “Rome (FCO)”).`);
+      return { a, b, date: l.date };
+    });
+  }
+  const multiParams = (legs, q) => ({
+    engine: 'google_flights', type: '3', adults: String(q.adults || 1), currency: 'USD', hl: 'en',
+    multi_city_json: JSON.stringify(legs.map((l) => ({ departure_id: l.a.code, arrival_id: l.b.code, date: l.date }))),
+  });
+
+  // leg: null for one-way/round trip, otherwise the multi-city leg these options are for.
+  function serpFlightList(j, q, leg) {
+    const all = [...(j.best_flights || []), ...(j.other_flights || [])];
+    const multi = leg != null;
+    return all.map((o) => {
+      const segs = o.flights || [];
+      const first = segs[0] || {}, last = segs[segs.length - 1] || {};
+      const nums = segs.map((s) => s.flight_number).join('+');
+      const ext = segs.flatMap((s) => s.extensions || []).concat(o.extensions || []);
+      const bag = ext.filter((e) => /bag/i.test(e));
+      return {
+        id: 'gf-' + (multi ? leg + '-' : '') + hash(nums + first.departure_airport?.time).toString(36), cat: 'flight', provider: 'serpapi-flights', mode: 'live',
+        title: [...new Set(segs.map((s) => s.airline))].join(' + '), operator: [...new Set(segs.map((s) => s.airline))].join(' + '),
+        operatorLogo: o.airline_logo || first.airline_logo, flightNumbers: nums,
+        from: `${first.departure_airport?.name || ''} (${first.departure_airport?.id || ''})`, to: `${last.arrival_airport?.name || ''} (${last.arrival_airport?.id || ''})`,
+        depLocal: first.departure_airport?.time, arrLocal: last.arrival_airport?.time,
+        durMin: o.total_duration, transfers: Math.max(0, segs.length - 1), layovers: (o.layovers || []).map((l) => `${l.id} ${Math.round(l.duration / 60 * 10) / 10}h`),
+        price: o.price ?? null, priceNote: multi ? 'Whole trip, per traveller' : q.trip === 'round' ? 'Round trip, per traveller' : 'One way, per traveller',
+        baggage: bag.length ? bag.join(' · ') : null, cabin: first.travel_class,
+        bookUrl: (j.search_metadata && j.search_metadata.google_flights_url) || 'https://www.google.com/travel/flights', bookLabel: 'Google Flights',
+        matchKey: nums, params: { from: q.from, to: q.to, date: q.date, ret: q.ret, trip: q.trip, adults: q.adults, ...(multi ? { legs: q.legs } : {}) },
+        ...(multi ? { multi: { leg, token: o.departure_token || null } } : {}),
+      };
+    }).filter((r) => r.price != null || (multi && leg > 0)); // later legs sometimes come back without a price
+  }
 
   const serpHotels = {
     id: 'serpapi-hotels', name: 'Google Hotels via SerpApi', mode: 'live', cats: ['stay'], needsKey: true, keyName: 'SERPAPI_KEY', statusKey: 'serpapi',
@@ -320,6 +353,38 @@
     bus: ['Demo Coach', 'Sample Bus Lines', 'Example Shuttle'],
   };
   const SPEED = { flight: 750, train: 95, bus: 70 };
+  // Demo multi-city: options for one leg, priced for the whole trip like Google Flights does.
+  function demoMulti(q, leg, prev) {
+    const legs = q.legs || [];
+    const l = legs[leg];
+    const km = (x) => { const a = Places.airport(x.from), b = Places.airport(x.to); return (a && b && Places.km(a, b)) || 600; };
+    const tripBase = legs.reduce((sum, x) => sum + 45 + km(x) * 0.075, 0);
+    const r = rng(hash(JSON.stringify(legs) + leg + (prev ? prev.id : '')));
+    const a = Places.airport(l.from), b = Places.airport(l.to);
+    const dist = km(l);
+    const out = [];
+    for (let i = 0; i < 7; i++) {
+      const transfers = dist > 3000 ? 1 : r() < 0.6 ? 0 : 1;
+      const durMin = Math.round((dist / 780) * 60 * (1 + transfers * 0.35) + 45 + r() * 40);
+      const depH = 6 + Math.floor(r() * 15), depM = [0, 15, 30, 45][Math.floor(r() * 4)];
+      const dep = `${l.date}T${pad(depH)}:${pad(depM)}:00`;
+      const arrD = new Date(new Date(dep).getTime() + durMin * 6e4);
+      const op = DEMO_OPS.flight[Math.floor(r() * DEMO_OPS.flight.length)];
+      const base = prev ? prev.price : tripBase;
+      const price = Math.max(40, Math.round((prev ? base * (1 + r() * 0.18) : base * (0.8 + r() * 0.5) * (transfers ? 0.92 : 1))));
+      out.push({
+        id: `demo-mc-${leg}-${i}-${hash(JSON.stringify(legs) + (prev ? prev.id : ''))}`, cat: 'flight', provider: 'demo', mode: 'demo',
+        title: op, operator: op, flightNumbers: `DM ${100 + Math.floor(r() * 899)}`,
+        from: a ? `${a.city} (${a.code})` : l.from, to: b ? `${b.city} (${b.code})` : l.to,
+        depLocal: dep.replace('T', ' ').slice(0, 16), arrLocal: `${iso(arrD)} ${pad(arrD.getHours())}:${pad(arrD.getMinutes())}`, durMin, transfers,
+        price, priceNote: 'Whole trip, per traveller', baggage: r() < 0.5 ? 'Carry-on included · checked bag extra' : 'Personal item only',
+        bookUrl: null, bookLabel: 'Demo only', matchKey: `demo:mc:${leg}:${i}`,
+        params: { from: q.from, to: q.to, date: q.date, trip: 'multi', adults: q.adults, legs }, multi: { leg, token: 'demo' },
+      });
+    }
+    return out;
+  }
+
   const demo = {
     id: 'demo', name: 'Demo data', mode: 'demo', cats: ['flight', 'train', 'bus', 'stay', 'attraction'], needsKey: false,
     covers: 'Generated sample results so every feature can be tried. Never real prices or availability.',
@@ -328,8 +393,9 @@
       const r = rng(hash(JSON.stringify([cat, q.from, q.to, q.date, q.checkIn])));
       if (cat === 'stay') return { results: demoStays(q, r), meta: {} };
       if (cat === 'attraction') return { results: [], meta: {} };
+      if (cat === 'flight' && q.trip === 'multi') return { results: demoMulti(q, 0, null), meta: {} };
       const a = Places.airport(q.from), b = Places.airport(q.to);
-      const dist = a && b ? Places.km(a, b) : 250 + (hash(q.from + q.to) % 900);
+      const dist = (a && b && Places.km(a, b)) || 250 + (hash(q.from + q.to) % 900);
       const ops = DEMO_OPS[cat];
       const n = cat === 'flight' ? 9 : 7;
       const results = [];
@@ -355,6 +421,7 @@
       }
       return { results, meta: {} };
     },
+    async next(r) { return demoMulti(r.params, r.multi.leg + 1, r); },
     calendar(q) {
       const r = rng(hash(q.from + q.to + q.date.slice(0, 7)));
       const a = Places.airport(q.from), b = Places.airport(q.to);
@@ -431,5 +498,13 @@
     return out.results.find((x) => x.matchKey === src.matchKey) || null;
   }
 
-  window.Providers = { ALL, byId, status, search, calendar, recheck, geocode, UA_NOTE };
+  // Multi-city: options for the flight after r. Live providers use one search per call.
+  async function nextLeg(r) {
+    const p = byId(r.provider);
+    if (!p || !p.next) throw new Error('This provider cannot list the next flight.');
+    if (!r.multi || !r.multi.token) throw new Error('Google Flights did not return a way to choose the next flight for this option.');
+    return p.next(r);
+  }
+
+  window.Providers = { ALL, byId, status, search, calendar, recheck, nextLeg, geocode, UA_NOTE };
 })();

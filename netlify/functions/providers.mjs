@@ -13,13 +13,16 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), {
 
 // Only these parameters are passed through, so the proxy cannot be used for anything else.
 const SERP_ALLOWED = {
-  google_flights: ['departure_id', 'arrival_id', 'outbound_date', 'return_date', 'type', 'adults', 'currency', 'hl', 'travel_class', 'stops'],
+  google_flights: ['departure_id', 'arrival_id', 'outbound_date', 'return_date', 'type', 'adults', 'currency', 'hl', 'gl', 'travel_class', 'stops', 'multi_city_json', 'departure_token'],
   google_hotels: ['q', 'check_in_date', 'check_out_date', 'adults', 'currency', 'hl', 'gl', 'sort_by', 'min_price', 'max_price'],
 };
 
+// Multi-city legs and next-leg tokens are longer than other values.
+const LONG = ['multi_city_json', 'departure_token'];
+
 function pick(params, keys) {
   const out = new URLSearchParams();
-  for (const k of keys) { const v = params.get(k); if (v != null && v !== '') out.set(k, v.slice(0, 120)); }
+  for (const k of keys) { const v = params.get(k); if (v != null && v !== '') out.set(k, v.slice(0, LONG.includes(k) ? 2000 : 120)); }
   return out;
 }
 

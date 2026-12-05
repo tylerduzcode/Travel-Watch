@@ -26,7 +26,7 @@ what it costs, and how to add keys.
 
 ## Features
 
-- **Search:** flights (round trip or one way, flexible dates with a cheapest-days strip, Google price insights),
+- **Search:** flights (round trip, one way or multi-city with up to 5 flights; flexible dates with a cheapest-days strip; Google price insights),
   trains, buses, stays (hostel, hotel, dorm, private room, photo gallery) and attractions, with filters and sorting
   by cheapest, fastest, earliest, latest, rating and total. **Track price** on any result sets a target, a maximum,
   monitoring and notifications, and adds it to a trip.
@@ -38,6 +38,9 @@ what it costs, and how to add keys.
   running and alerts are logged silently.
 - **Deals, ticket availability** (a 3-month calendar: click a date to watch it), **trips** (a timeline),
   **budget** (editable), **notifications**, and **settings** (ntfy, browser alerts, quiet hours, check frequency).
+- **Monthly trip report:** on the 1st of each month (from February 2027) a scheduled function researches
+  trips from Seoul by train, express bus and flight. It covers hostels, food and sights, ranks 14–20
+  destinations and emails the best deals. Configure it in **Settings → Monthly trip report**; see [REPORT.md](REPORT.md).
 - Works on desktop and phones, with bottom tabs and a quick strip of active trackers on mobile. Supports light and dark themes.
 
 ## Push notifications (ntfy)
@@ -54,12 +57,13 @@ deploy the Cloudflare worker from Sagrada-Famalia-Tracker with the same topic.
 node serve.js
 ```
 
-Then open http://localhost:5173. There are no dependencies to install.
+Then open http://localhost:5173. There are no dependencies to install locally. (`package.json` lists
+`@netlify/blobs`, which Netlify installs for the monthly report's storage.)
 
 ## Deploy
 
 `netlify.toml` publishes the repository root with no build step and deploys the provider proxy in
-`netlify/functions`. Add API keys as environment variables in Netlify (see [PROVIDERS.md](PROVIDERS.md)).
+`netlify/functions`, including the scheduled monthly report. Add API keys as environment variables in Netlify (see [PROVIDERS.md](PROVIDERS.md)).
 Locally, `node serve.js` runs the same function and reads keys from `.env`.
 
 ## Credits

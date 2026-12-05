@@ -1,0 +1,601 @@
+// Monthly travel discovery report: research, caching, ranking, history and email.
+//
+// A report runs as a job of small tasks, so each scheduled run (30 s limit on Netlify) finishes a few and
+// the next run continues. Phases: transport (free sources, plus a live flight search only where flying is
+// the only way) → hotels (SerpApi Google Hotels, only for destinations whose cached price is stale or that
+// look promising) → compile (rank, compare with history, save, email).
+//
+// Price labels used everywhere:
+//   live      fetched from the provider during this run (TAGO timetable fares, SerpApi)
+//   cached    a provider's stored price (Travelpayouts), or a hostel price TravelWatch fetched in an earlier month
+//   estimate  a sum or projection (total trip cost); never presented as a fare
+//   guide     food, local transport and entry fees from TravelWatch's reviewed guide (destinations.mjs), not live
+
+import { DESTINATIONS, SEOUL, BOOKING, GUIDE, GUIDE_REVIEWED, FALLBACK_KRW_PER } from './destinations.mjs';
+
+export const env = (k) => (globalThis.Netlify && Netlify.env && Netlify.env.get(k)) || process.env[k] || '';
+
+export const DEFAULT_CONFIG = {
+  enabled: true,
+  day: 1, // day of the month the report runs (Korea time)
+  startMonth: '2027-02',
+  koreaOnlyThrough: '2027-03', // international destinations join after this month
+  serpBudget: 30, // most SerpApi searches one report may use
+  hotelMaxAgeDays: 45, // re-check a destination's hostel price when the saved one is older than this
+  promising: 6, // also re-check hostels for this many best-value destinations each month
+  intlPerMonth: 6,
+  nights: 2,
+};
+
+/* ---------------- time (reports follow Korea time) ---------------- */
+const KST = 9 * 3600e3;
+export const kst = (t = Date.now()) => new Date(t + KST); // read with getUTC*
+export const kstMonth = (t) => kst(t).toISOString().slice(0, 7);
+export const kstDay = (t) => kst(t).getUTCDate();
+const isoD = (d) => d.toISOString().slice(0, 10);
+const addD = (s, n) => { const d = new Date(s + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return isoD(d); };
+const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
+
+// Weekends (Fri → Sun) in the report month that are at least 5 days away. Prices are sampled for one of them.
+export function weekends(month, nights = 2, now = Date.now()) {
+  const out = [];
+  const first = new Date(month + '-01T12:00:00Z');
+  const minStart = isoD(new Date(kst(now).getTime() + 5 * 864e5));
+  for (let d = new Date(first); d.getUTCMonth() === first.getUTCMonth(); d.setUTCDate(d.getUTCDate() + 1)) {
+    if (d.getUTCDay() !== 5) continue;
+    const start = isoD(d);
+    if (start >= minStart) out.push({ start, end: addD(start, nights) });
+  }
+  return out;
+}
+
+/* ---------------- storage: Netlify Blobs when deployed, files in .data/ locally ---------------- */
+let storeP = null;
+export function openStore() {
+  if (!storeP) storeP = (async () => {
+    const onNetlify = !!(globalThis.Netlify || process.env.NETLIFY || process.env.SITE_ID || process.env.AWS_LAMBDA_FUNCTION_NAME);
+    if (onNetlify) {
+      const { getStore } = await import('@netlify/blobs');
+      const s = getStore('travelwatch-report');
+      return {
+        get: (k) => s.get(k, { type: 'json' }),
+        set: (k, v) => s.setJSON(k, v),
+        del: (k) => s.delete(k),
+      };
+    }
+    const fs = await import('node:fs/promises');
+    const path = await import('node:path');
+    const { fileURLToPath } = await import('node:url');
+    const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '.data', 'report');
+    await fs.mkdir(dir, { recursive: true });
+    const file = (k) => path.join(dir, k.replace(/[^a-z0-9-]/gi, '_') + '.json');
+    return {
+      get: async (k) => { try { return JSON.parse(await fs.readFile(file(k), 'utf8')); } catch (e) { return null; } },
+      set: (k, v) => fs.writeFile(file(k), JSON.stringify(v, null, 1)),
+      del: (k) => fs.rm(file(k), { force: true }),
+    };
+  })();
+  return storeP;
+}
+
+export async function loadConfig(st) { return Object.assign({}, DEFAULT_CONFIG, (await st.get('config')) || {}); }
+
+/* ---------------- HTTP helper ---------------- */
+async function getJSON(url, opts = {}, ms = 20000) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), ms);
+  try {
+    const r = await fetch(url, Object.assign({ signal: ctl.signal, headers: { accept: 'application/json' } }, opts));
+    const text = await r.text();
+    let j; try { j = JSON.parse(text); } catch (e) { throw new Error(`Not JSON (${r.status}): ${text.slice(0, 120)}`); }
+    if (!r.ok) throw new Error(j.error || j.message || `HTTP ${r.status}`);
+    return j;
+  } finally { clearTimeout(timer); }
+}
+
+/* ---------------- TAGO (Korean Ministry of Land open API on data.go.kr): train and express bus ---------------- */
+// Train fares: read if the API returns them (adultcharge); otherwise the timetable is shown with a Korail link.
+const TAGO = 'https://apis.data.go.kr/1613000/';
+async function tago(op, params) {
+  const key = env('DATA_GO_KR_KEY');
+  if (!key) throw new Error('DATA_GO_KR_KEY is not set');
+  const q = new URLSearchParams(Object.assign({ _type: 'json', numOfRows: '300', pageNo: '1' }, params)).toString();
+  // data.go.kr gives an "Encoding" and a "Decoding" key: an encoded key is used as is.
+  const k = /%[0-9A-F]{2}/i.test(key) ? key : encodeURIComponent(key);
+  const j = await getJSON(`${TAGO}${op}?serviceKey=${k}&${q}`);
+  const head = j.response && j.response.header;
+  if (head && head.resultCode && head.resultCode !== '00') throw new Error(`TAGO ${head.resultCode}: ${head.resultMsg}`);
+  const items = j.response && j.response.body && j.response.body.items && j.response.body.items.item;
+  return Array.isArray(items) ? items : items ? [items] : [];
+}
+const norm = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
+const pick = (o, ...ks) => { for (const k of ks) if (o[k] != null && o[k] !== '') return o[k]; return null; };
+const tagoTime = (v) => { const s = String(v || ''); return s.length >= 12 ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}T${s.slice(8, 10)}:${s.slice(10, 12)}` : null; };
+const mins = (a, b) => (a && b ? Math.round((Date.parse(b + ':00Z') - Date.parse(a + ':00Z')) / 6e4) : null);
+
+async function ids(st) { return (await st.get('tago-ids')) || { stations: {}, terminals: {} }; }
+async function stationId(st, cache, city, names) {
+  const key = city + ':' + names[0];
+  if (cache.stations[key]) return cache.stations[key];
+  const list = await tago('TrainInfo/getCtyAcctoTrainSttnList', { cityCode: String(city) });
+  for (const n of names) {
+    const hit = list.find((x) => norm(pick(x, 'nodename', 'nodeName')) === norm(n)) || list.find((x) => norm(pick(x, 'nodename', 'nodeName')).startsWith(norm(n)));
+    if (hit) { cache.stations[key] = { id: pick(hit, 'nodeid', 'nodeId'), name: pick(hit, 'nodename', 'nodeName') }; return cache.stations[key]; }
+  }
+  return null;
+}
+async function terminalId(st, cache, name) {
+  if (cache.terminals[name]) return cache.terminals[name];
+  const list = await tago('ExpBusInfo/getExpBusTrminlList', { terminalNm: name });
+  const hit = list.find((x) => norm(pick(x, 'terminalNm', 'terminalnm')) === norm(name)) || list[0];
+  if (!hit) return null;
+  cache.terminals[name] = { id: pick(hit, 'terminalId', 'terminalid'), name: pick(hit, 'terminalNm', 'terminalnm') };
+  return cache.terminals[name];
+}
+
+// Cheapest and fastest departures for one day between two places, as one option.
+function summarize(mode, rows, link) {
+  const ok = rows.filter((r) => r.dep && r.arr);
+  if (!ok.length) return null;
+  const priced = ok.filter((r) => r.fare > 0);
+  const cheapest = priced.length ? priced.reduce((a, b) => (b.fare < a.fare ? b : a)) : null;
+  const fastest = ok.reduce((a, b) => (mins(b.dep, b.arr) < mins(a.dep, a.arr) ? b : a));
+  const best = cheapest || fastest;
+  return {
+    mode, grade: best.grade, from: best.from, to: best.to, departures: ok.length,
+    oneWay: cheapest ? cheapest.fare : null, roundTrip: cheapest ? cheapest.fare * 2 : null,
+    durationMin: mins(best.dep, best.arr), fastestMin: mins(fastest.dep, fastest.arr),
+    sample: { dep: best.dep, arr: best.arr }, label: cheapest ? 'live' : 'timetable',
+    note: cheapest ? 'Fare from the official timetable; round trip is 2 × one way.' : 'Timetable only: fare on the booking site.',
+    link, source: 'TAGO (Korea Ministry of Land)',
+  };
+}
+
+async function trainOption(st, cache, dest, date) {
+  const opts = [];
+  for (const o of SEOUL.train) {
+    const a = await stationId(st, cache, o.city, o.names);
+    const b = await stationId(st, cache, dest.train.city, dest.train.names);
+    if (!a || !b) continue;
+    const rows = (await tago('TrainInfo/getStrtpntAlocFndTrainInfo', { depPlaceId: a.id, arrPlaceId: b.id, depPlandTime: date.replace(/-/g, '') })).map((x) => ({
+      fare: +pick(x, 'adultcharge', 'adultCharge', 'charge') || 0, grade: pick(x, 'traingradename', 'trainGradeName') || 'Train',
+      dep: tagoTime(pick(x, 'depplandtime', 'depPlandTime')), arr: tagoTime(pick(x, 'arrplandtime', 'arrPlandTime')), from: a.name, to: b.name,
+    }));
+    const s = summarize('train', rows, BOOKING.train);
+    if (s) opts.push(s);
+  }
+  return opts;
+}
+async function busOption(st, cache, dest, date) {
+  const opts = [];
+  for (const dn of dest.bus) {
+    const b = await terminalId(st, cache, dn);
+    if (!b) continue;
+    for (const sn of SEOUL.bus) {
+      const a = await terminalId(st, cache, sn);
+      if (!a) continue;
+      const rows = (await tago('ExpBusInfo/getStrtpntAlocFndExpbusInfo', { depTerminalId: a.id, arrTerminalId: b.id, depPlandTime: date.replace(/-/g, '') })).map((x) => ({
+        fare: +pick(x, 'charge', 'adultCharge', 'adultcharge') || 0, grade: pick(x, 'gradeNm', 'gradenm') || 'Express bus',
+        dep: tagoTime(pick(x, 'depPlandTime', 'depplandtime')), arr: tagoTime(pick(x, 'arrPlandTime', 'arrplandtime')), from: a.name, to: b.name,
+      }));
+      const s = summarize('bus', rows, BOOKING.bus);
+      if (s) opts.push(s);
+    }
+  }
+  return opts;
+}
+
+/* ---------------- flights: Travelpayouts cached fares (free), SerpApi only where flying is the only way ---------------- */
+const SERP_AIRPORT = { OSA: 'KIX', TYO: 'NRT,HND', SPK: 'CTS', SEL: 'ICN' };
+async function flightCached(dest, wk) {
+  const token = env('TRAVELPAYOUTS_TOKEN');
+  if (!token) return null;
+  const q = new URLSearchParams({ origin: dest.flight.from, destination: dest.flight.to, departure_at: wk.start.slice(0, 7), return_at: wk.start.slice(0, 7), one_way: 'false', currency: 'krw', sorting: 'price', limit: '10', token });
+  const j = await getJSON('https://api.travelpayouts.com/aviasales/v3/prices_for_dates?' + q);
+  const rows = (j.data || []).filter((x) => x.price);
+  if (!rows.length) return null;
+  const best = rows[0];
+  return {
+    mode: 'flight', grade: best.airline || 'Flight', from: best.origin_airport || dest.flight.from, to: best.destination_airport || dest.flight.to,
+    oneWay: null, roundTrip: Math.round(best.price), durationMin: best.duration_to || null,
+    sample: { dep: (best.departure_at || '').slice(0, 16), ret: (best.return_at || '').slice(0, 16) },
+    label: 'cached', note: 'Lowest round-trip fare other travellers found this month (Aviasales cache, a few days old). Check before booking.',
+    link: { label: 'Aviasales', url: best.link ? 'https://www.aviasales.com' + best.link : 'https://www.aviasales.com' },
+    source: 'Travelpayouts', checkedAt: new Date().toISOString(),
+  };
+}
+async function flightLive(dest, wk) {
+  const key = env('SERPAPI_KEY');
+  if (!key) return null;
+  const to = SERP_AIRPORT[dest.flight.to] || dest.flight.to;
+  const from = dest.flight.serp || 'ICN';
+  const q = new URLSearchParams({ engine: 'google_flights', departure_id: from, arrival_id: to, outbound_date: wk.start, return_date: wk.end, type: '1', adults: '1', currency: 'KRW', hl: 'en', gl: 'kr', api_key: key });
+  const j = await getJSON('https://serpapi.com/search.json?' + q, {}, 28000);
+  const all = [...(j.best_flights || []), ...(j.other_flights || [])].filter((o) => o.price);
+  if (!all.length) return null;
+  const best = all.reduce((a, b) => (b.price < a.price ? b : a));
+  const segs = best.flights || [];
+  return {
+    mode: 'flight', grade: [...new Set(segs.map((s) => s.airline))].join(' + ') || 'Flight',
+    from: segs[0] && segs[0].departure_airport.id, to: segs.length ? segs[segs.length - 1].arrival_airport.id : to,
+    oneWay: null, roundTrip: best.price, durationMin: best.total_duration || null,
+    sample: { dep: segs[0] && segs[0].departure_airport.time }, label: 'live',
+    note: `Cheapest round trip on Google Flights for ${wk.start} – ${wk.end}.`,
+    link: { label: 'Google Flights', url: (j.search_metadata && j.search_metadata.google_flights_url) || 'https://www.google.com/travel/flights' },
+    insight: j.price_insights ? { level: j.price_insights.price_level, range: j.price_insights.typical_price_range } : null,
+    source: 'Google Flights via SerpApi', checkedAt: new Date().toISOString(),
+  };
+}
+
+/* ---------------- hostels: SerpApi Google Hotels, lowest price first ---------------- */
+async function hostelLive(dest, wk) {
+  const key = env('SERPAPI_KEY');
+  if (!key) throw new Error('SERPAPI_KEY is not set');
+  const q = new URLSearchParams({ engine: 'google_hotels', q: dest.hotel, check_in_date: wk.start, check_out_date: wk.end, adults: '1', currency: 'KRW', hl: 'en', gl: 'kr', sort_by: '3', api_key: key });
+  const j = await getJSON('https://serpapi.com/search.json?' + q, {}, 28000);
+  const props = (j.properties || []).filter((p) => p.rate_per_night && p.rate_per_night.extracted_lowest);
+  if (!props.length) return { none: true, checkedAt: new Date().toISOString() };
+  // Prefer hostels and guesthouses; skip motels (in Korea often love hotels) unless nothing else is listed.
+  const isBudget = (p) => /hostel|guest ?house|backpacker|dorm|hanok/i.test(`${p.name} ${p.description || ''}`);
+  const pool = props.filter((p) => !/motel/i.test(p.name));
+  const budget = pool.filter(isBudget);
+  const use = (budget.length ? budget : pool.length ? pool : props).slice().sort((a, b) => a.rate_per_night.extracted_lowest - b.rate_per_night.extracted_lowest);
+  const best = use[0];
+  const rated = use.filter((p) => (p.overall_rating || 0) >= 4).slice(0, 1)[0];
+  const fmt = (p) => p && ({ name: p.name, nightly: p.rate_per_night.extracted_lowest, rating: p.overall_rating || null, reviews: p.reviews || null, link: p.link || null, kind: isBudget(p) ? 'Hostel / guesthouse' : 'Budget hotel' });
+  return {
+    cheapest: fmt(best), wellRated: rated && rated !== best ? fmt(rated) : null, listed: props.length,
+    dates: wk, checkedAt: new Date().toISOString(), source: 'Google Hotels via SerpApi',
+    searchUrl: (j.search_metadata && j.search_metadata.google_hotels_url) || `https://www.google.com/travel/search?q=${encodeURIComponent(dest.hotel)}`,
+  };
+}
+
+/* ---------------- currency (for an approximate USD figure next to KRW) ---------------- */
+// KRW to USD for the email, plus won per yen and per Hong Kong dollar for the guide figures.
+// (Frankfurter has no Taiwan dollar; that one uses the rough fallback rate.)
+async function krwToUsd() {
+  try {
+    const j = await getJSON('https://api.frankfurter.app/latest?from=KRW&to=USD,JPY,HKD', {}, 8000);
+    if (!j.rates || !j.rates.USD) return null;
+    const per = {};
+    for (const c of ['JPY', 'HKD']) if (j.rates[c]) per[c] = 1 / j.rates[c];
+    return { rate: j.rates.USD, date: j.date, per };
+  } catch (e) { return null; }
+}
+
+// Food, local transport and sights for a trip of `nights` nights (nights + 1 days on the ground), in won.
+function spending(id, nights, fx) {
+  const g = GUIDE[id];
+  if (!g) return null;
+  const live = fx && fx.per && fx.per[g.cur];
+  const per = g.cur === 'KRW' ? 1 : live || FALLBACK_KRW_PER[g.cur];
+  if (!per) return null;
+  const days = nights + 1;
+  const sights = g.sights.map((x) => ({ name: x.name, fee: x.fee, feeKrw: x.fee == null ? null : Math.round(x.fee * per) }));
+  const food = Math.round(g.food * per * days), local = Math.round(g.local * per * days);
+  const entry = sights.reduce((a, x) => a + (x.feeKrw || 0), 0);
+  return { cur: g.cur, rateSource: g.cur === 'KRW' ? null : live ? 'live' : 'fallback', perUnit: per, days, eat: g.eat,
+    foodPerDay: g.food, localPerDay: g.local, food, local, entry, sights, unknownFees: sights.filter((x) => x.fee == null).length,
+    total: food + local + entry, reviewed: GUIDE_REVIEWED };
+}
+
+/* ---------------- job planning ---------------- */
+export function eligible(cfg, month) {
+  const kr = DESTINATIONS.filter((d) => d.region === 'kr');
+  if (month <= cfg.koreaOnlyThrough) return kr;
+  // International destinations rotate so each month covers a few, oldest-checked first.
+  const intl = DESTINATIONS.filter((d) => d.region === 'intl');
+  const n = Math.max(0, Math.min(intl.length, cfg.intlPerMonth));
+  const offset = (Number(month.slice(5, 7)) * n) % intl.length;
+  const rot = [...intl.slice(offset), ...intl.slice(0, offset)].slice(0, n);
+  return [...kr, ...rot];
+}
+
+export async function startJob(st, cfg, month, opts = {}) {
+  const wks = weekends(month, cfg.nights);
+  const wk = wks[Math.min(1, wks.length - 1)] || { start: addD(month + '-15', 0), end: addD(month + '-15', cfg.nights) };
+  const dests = eligible(cfg, month);
+  const tasks = [];
+  for (const d of dests) {
+    if (d.train || d.bus) tasks.push({ id: d.id + ':ground', dest: d.id, kind: 'ground', state: 'todo', tries: 0 });
+    if (d.flight) tasks.push({ id: d.id + ':flight', dest: d.id, kind: 'flight', state: 'todo', tries: 0 });
+  }
+  const job = {
+    month, preview: !!opts.preview, send: opts.send !== false, createdAt: new Date().toISOString(), phase: 'transport',
+    weekend: wk, weekends: wks, dests: dests.map((d) => d.id), tasks, results: {}, serpUsed: 0, budget: opts.preview ? 0 : cfg.serpBudget, log: [],
+  };
+  await st.set('job', job);
+  return job;
+}
+
+function addHotelTasks(job, cfg, cache) {
+  // Rank by transport cost first, so the hostel searches go where the deals look best.
+  const byCost = job.dests.map((id) => ({ id, t: cheapestTransport(job.results[id]) })).sort((a, b) => (a.t ? a.t.roundTrip : 9e9) - (b.t ? b.t.roundTrip : 9e9));
+  const promising = new Set(byCost.slice(0, cfg.promising).map((x) => x.id));
+  const order = [...byCost.filter((x) => promising.has(x.id)), ...byCost.filter((x) => !promising.has(x.id))];
+  for (const { id } of order) {
+    const c = cache[id];
+    const age = c ? daysBetween(c.checkedAt, new Date().toISOString()) : Infinity;
+    const stale = age > cfg.hotelMaxAgeDays;
+    const refresh = stale || (promising.has(id) && age > 20);
+    job.tasks.push({ id: id + ':hotel', dest: id, kind: 'hotel', state: refresh && !job.preview ? 'todo' : 'skip', tries: 0, reason: !c ? 'no saved price' : stale ? `saved price is ${age} days old` : promising.has(id) ? 'promising, refreshed every 3 weeks' : `saved ${age} days ago` });
+  }
+}
+
+const cheapestTransport = (r) => {
+  const opts = ((r && r.transport) || []).filter((o) => o.roundTrip != null);
+  return opts.length ? opts.reduce((a, b) => (b.roundTrip < a.roundTrip ? b : a)) : null;
+};
+
+/* ---------------- running tasks ---------------- */
+async function runTask(st, job, task, cfg, idCache) {
+  const d = DESTINATIONS.find((x) => x.id === task.dest);
+  const r = (job.results[d.id] = job.results[d.id] || { transport: [], errors: [] });
+  const wk = job.weekend;
+  if (task.kind === 'ground') {
+    if (d.train) { try { r.transport.push(...(await trainOption(st, idCache, d, wk.start)).map((o) => Object.assign(o, { checkedAt: new Date().toISOString() }))); } catch (e) { r.errors.push('Train: ' + e.message); } }
+    if (d.bus) { try { r.transport.push(...(await busOption(st, idCache, d, wk.start)).map((o) => Object.assign(o, { checkedAt: new Date().toISOString() }))); } catch (e) { r.errors.push('Bus: ' + e.message); } }
+  } else if (task.kind === 'flight') {
+    let f = null;
+    try { f = await flightCached(d, wk); } catch (e) { r.errors.push('Cached flights: ' + e.message); }
+    // A live search only where flying is the only practical way (Jeju, abroad) and the budget allows.
+    if (!f && (d.flightOnly || d.region === 'intl') && !job.preview && job.serpUsed < job.budget && env('SERPAPI_KEY')) {
+      job.serpUsed++;
+      try { f = await flightLive(d, wk); } catch (e) { r.errors.push('Live flights: ' + e.message); }
+    }
+    if (f) r.transport.push(f);
+  } else if (task.kind === 'hotel') {
+    if (job.serpUsed >= job.budget) { task.state = 'skip'; task.reason = 'search budget reached'; return; }
+    job.serpUsed++;
+    r.hotel = await hostelLive(d, wk); // saved to the shared cache after the batch (tasks run in parallel)
+  }
+}
+
+// Work through pending tasks until the deadline; returns the job. Safe to call repeatedly.
+export async function step(st, { deadlineMs = 22000 } = {}) {
+  const t0 = Date.now();
+  let job = await st.get('job');
+  if (!job || job.phase === 'done') return job;
+  // A short lease so the scheduler and a "Run now" from the app never work on the job at once
+  // (that could repeat a paid search).
+  if (job.lockUntil && job.lockUntil > t0) return Object.assign(job, { busy: true });
+  job.lockUntil = t0 + deadlineMs + 5000;
+  await st.set('job', job);
+  const cfg = await loadConfig(st);
+  const idCache = await ids(st);
+  const timeLeft = () => deadlineMs - (Date.now() - t0);
+
+  while (timeLeft() > 3000) {
+    if (job.phase === 'transport' || job.phase === 'hotels') {
+      const todo = job.tasks.filter((t) => t.state === 'todo' && (job.phase === 'transport' ? t.kind !== 'hotel' : t.kind === 'hotel'));
+      if (!todo.length) {
+        if (job.phase === 'transport') { addHotelTasks(job, cfg, (await st.get('hotel-cache')) || {}); job.phase = 'hotels'; }
+        else job.phase = 'compile';
+        await st.set('job', job);
+        continue;
+      }
+      // Run up to 3 tasks at once, each limited to the time left in this run.
+      const batch = todo.slice(0, 3);
+      await Promise.all(batch.map(async (task) => {
+        task.tries++;
+        try {
+          await Promise.race([runTask(st, job, task, cfg, idCache), new Promise((_, rej) => setTimeout(() => rej(new Error('timed out')), Math.max(2000, timeLeft() - 1500)))]);
+          if (task.state === 'todo') task.state = 'done';
+        } catch (e) {
+          job.log.push(`${task.id}: ${e.message}`);
+          if (task.tries >= 2) task.state = 'error';
+        }
+      }));
+      const fresh = batch.filter((t) => t.kind === 'hotel' && t.state === 'done' && job.results[t.dest] && job.results[t.dest].hotel);
+      if (fresh.length) {
+        const cache = (await st.get('hotel-cache')) || {};
+        for (const t of fresh) cache[t.dest] = job.results[t.dest].hotel;
+        await st.set('hotel-cache', cache);
+      }
+      await st.set('tago-ids', idCache);
+      await st.set('job', job);
+    } else if (job.phase === 'compile') {
+      await compile(st, job, cfg);
+      job.phase = 'done';
+      job.finishedAt = new Date().toISOString();
+      await st.set('job', job);
+      break;
+    } else break;
+  }
+  job.lockUntil = 0;
+  await st.set('job', job);
+  return job;
+}
+
+/* ---------------- compile: rank, compare with history, save, email ---------------- */
+const median = (a) => { const s = a.slice().sort((x, y) => x - y); return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : null; };
+
+async function compile(st, job, cfg) {
+  const hotelCache = (await st.get('hotel-cache')) || {};
+  const history = (await st.get('history')) || {};
+  const fx = await krwToUsd();
+  const nightsFor = cfg.nights;
+  const items = job.dests.map((id) => {
+    const d = DESTINATIONS.find((x) => x.id === id);
+    const r = job.results[id] || { transport: [], errors: [] };
+    const best = cheapestTransport(r);
+    const fastest = (r.transport || []).filter((o) => o.durationMin).sort((a, b) => a.durationMin - b.durationMin)[0] || null;
+    const h = hotelCache[id] && !hotelCache[id].none ? hotelCache[id] : null;
+    const hotelTask = job.tasks.find((t) => t.id === id + ':hotel');
+    const hotelFresh = h && hotelTask && hotelTask.state === 'done';
+    const nightly = h && h.cheapest ? h.cheapest.nightly : null;
+    const spend = spending(id, nightsFor, fx);
+    const tripCost = best && nightly != null ? best.roundTrip + nightly * nightsFor : null;
+    const total = tripCost != null ? tripCost + (spend ? spend.total : 0) : null;
+    const hist = (history[id] || []).filter((x) => x.month < job.month);
+    const prev = hist[hist.length - 1] || null;
+    const medTotal = median(hist.map((x) => x.total).filter(Boolean)); // travel + stay
+    const medHotel = median(hist.map((x) => x.nightly).filter(Boolean));
+    const medTrans = median(hist.map((x) => x.transport).filter(Boolean));
+    const flags = [];
+    if (tripCost && prev && prev.total && tripCost <= prev.total * 0.88) flags.push(`Travel and stay down ${Math.round((1 - tripCost / prev.total) * 100)}% since ${prev.month}`);
+    if (nightly && medHotel && hist.length >= 2 && nightly <= medHotel * 0.85) flags.push(`Hostel ${Math.round((1 - nightly / medHotel) * 100)}% below its usual price`);
+    if (best && medTrans && hist.length >= 2 && best.roundTrip <= medTrans * 0.85) flags.push(`Transport ${Math.round((1 - best.roundTrip / medTrans) * 100)}% below usual`);
+    if (best && best.insight && best.insight.level === 'low') flags.push('Google Flights rates this fare as low');
+    return {
+      id, name: d.name, region: d.region, country: d.country || 'South Korea', why: d.why, tags: d.tags, interest: d.interest, suggest: d.suggest,
+      transport: (r.transport || []).sort((a, b) => (a.roundTrip ?? 9e9) - (b.roundTrip ?? 9e9)), best, fastest, errors: r.errors,
+      hotel: h ? Object.assign({}, h, { fresh: !!hotelFresh, ageDays: daysBetween(h.checkedAt, new Date().toISOString()) }) : null,
+      nights: nightsFor, total, tripCost, spend, medTotal, historyCount: hist.length, flags,
+    };
+  });
+
+  // Score: cheaper total, shorter travel and a better match for the report's interests rank higher.
+  const priced = items.filter((x) => x.total);
+  const minTotal = Math.min(...priced.map((x) => x.total));
+  for (const x of items) {
+    const travel = x.fastest ? x.fastest.durationMin : x.best ? x.best.durationMin : null;
+    const cost = x.total ? minTotal / x.total : 0;
+    const conv = travel ? Math.max(0, Math.min(1, 1 - (travel - 90) / 360)) : 0.4;
+    const deal = x.flags.length ? 0.08 : 0;
+    x.score = Math.round((0.5 * cost + 0.2 * conv + 0.3 * (x.interest / 5) + deal) * 100);
+    x.travelMin = travel;
+  }
+  items.sort((a, b) => (b.total ? 1 : 0) - (a.total ? 1 : 0) || b.score - a.score);
+  const bestOverall = items.find((x) => x.total) || null;
+
+  const report = {
+    month: job.month, generatedAt: new Date().toISOString(), preview: job.preview, weekend: job.weekend, weekends: job.weekends,
+    items, bestOverall, alerts: items.filter((x) => x.flags.length).map((x) => ({ id: x.id, name: x.name, flags: x.flags })),
+    serpUsed: job.serpUsed, budget: job.budget, fx, nights: nightsFor, maxAge: cfg.hotelMaxAgeDays,
+    hotelPlan: job.tasks.filter((t) => t.kind === 'hotel').map((t) => ({ dest: t.dest, state: t.state, reason: t.reason })),
+    problems: job.log.slice(0, 30),
+  };
+  report.html = renderHTML(report);
+  report.text = renderText(report);
+
+  if (!job.preview) {
+    for (const x of items) {
+      const arr = (history[x.id] = (history[x.id] || []).filter((h) => h.month !== job.month));
+      arr.push({ month: job.month, total: x.tripCost, spend: x.spend ? x.spend.total : null, transport: x.best ? x.best.roundTrip : null, nightly: x.hotel && x.hotel.cheapest ? x.hotel.cheapest.nightly : null, checkedAt: report.generatedAt });
+    }
+    await st.set('history', history);
+  }
+  const key = job.preview ? 'report-preview' : 'report-' + job.month;
+  // Email only now that the research is complete.
+  report.email = job.send ? await sendEmail(report) : { sent: false, reason: 'Email not requested for this run' };
+  await st.set(key, report);
+  const index = (await st.get('reports')) || [];
+  const entry = { key, month: job.month, preview: job.preview, generatedAt: report.generatedAt, destinations: items.length, priced: priced.length, serpUsed: job.serpUsed, email: report.email };
+  await st.set('reports', [entry, ...index.filter((x) => x.key !== key)].slice(0, 36));
+}
+
+/* ---------------- email (Resend) ---------------- */
+async function sendEmail(report) {
+  const key = env('RESEND_API_KEY'), to = env('REPORT_EMAIL');
+  if (!key || !to) return { sent: false, reason: !key ? 'RESEND_API_KEY is not set' : 'REPORT_EMAIL is not set' };
+  try {
+    const j = await getJSON('https://api.resend.com/emails', {
+      method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        from: env('REPORT_FROM') || 'TravelWatch <onboarding@resend.dev>', to: to.split(',').map((s) => s.trim()),
+        subject: `${report.preview ? '[Preview] ' : ''}Your ${monthName(report.month)} trip deals from Seoul`, html: report.html, text: report.text,
+      }),
+    });
+    return { sent: true, id: j.id, at: new Date().toISOString() };
+  } catch (e) { return { sent: false, reason: e.message }; }
+}
+
+/* ---------------- rendering ---------------- */
+const monthName = (m) => new Date(m + '-01T12:00:00Z').toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+const won = (n) => (n == null ? '—' : '₩' + Math.round(n).toLocaleString('en-US'));
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const fdate = (s) => (s ? new Date(s.slice(0, 10) + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }) : '');
+const stamp = (s) => (s ? new Date(s).toLocaleString('en-US', { timeZone: 'Asia/Seoul', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' KST' : '');
+const dur = (m) => (m == null ? '' : `${Math.floor(m / 60)} h ${m % 60 ? (m % 60) + ' min' : ''}`.trim());
+const SYM = { KRW: '₩', JPY: '¥', TWD: 'NT$', HKD: 'HK$' };
+const money = (n, cur) => (cur === 'KRW' ? won(n) : (SYM[cur] || cur + ' ') + Math.round(n).toLocaleString('en-US'));
+const MODE = { train: 'Train', bus: 'Express bus', flight: 'Flight' };
+// English names for Korean grades, stations and terminals (the Korean stays alongside, as ticket sites use it).
+const EN = {
+  '일반': 'Standard', '우등': 'Premium (wide seats)', '프리미엄': 'Premium', '심야일반': 'Late-night standard', '심야우등': 'Late-night premium',
+  '무궁화호': 'Mugunghwa (regular train)', '새마을호': 'Saemaeul', 'ITX-새마을': 'ITX-Saemaeul', 'ITX-청춘': 'ITX-Cheongchun', 'KTX-산천': 'KTX-Sancheon', 'KTX-이음': 'KTX-Eum', '누리로': 'Nuriro',
+  '서울': 'Seoul', '용산': 'Yongsan', '청량리': 'Cheongnyangni', '부산': 'Busan', '신경주': 'Singyeongju', '경주': 'Gyeongju', '전주': 'Jeonju', '강릉': 'Gangneung',
+  '여수EXPO': 'Yeosu Expo', '여수엑스포': 'Yeosu Expo', '여수': 'Yeosu', '순천': 'Suncheon', '안동': 'Andong', '동대구': 'Dongdaegu', '목포': 'Mokpo', '춘천': 'Chuncheon',
+  '속초': 'Sokcho', '통영': 'Tongyeong', '공주': 'Gongju', '서울경부': 'Seoul Express Bus Terminal', '센트럴시티(서울)': 'Seoul Central City', '동서울': 'Dong Seoul',
+};
+const en = (k) => (k && EN[k] ? `${EN[k]} <span style="color:#999">(${esc(k)})</span>` : esc(k || ''));
+// One line per transport type: the cheapest option, with the other departure points listed after it.
+function byMode(list) {
+  const groups = {};
+  for (const o of list) (groups[o.mode] = groups[o.mode] || []).push(o);
+  return Object.values(groups).map((g) => {
+    const sorted = g.slice().sort((a, b) => (a.roundTrip ?? 9e9) - (b.roundTrip ?? 9e9));
+    return Object.assign({}, sorted[0], { others: sorted.slice(1) });
+  }).sort((a, b) => (a.roundTrip ?? 9e9) - (b.roundTrip ?? 9e9));
+}
+const LABEL = { live: ['#0f7a43', 'Live'], cached: ['#7a5a0f', 'Cached'], timetable: ['#555', 'Timetable only'], estimate: ['#3a4fa0', 'Estimate'], guide: ['#8a3f8f', 'Guide estimate'] };
+const pill = (k, extra = '') => { const [c, t] = LABEL[k] || LABEL.estimate; return `<span style="display:inline-block;padding:1px 7px;border-radius:10px;border:1px solid ${c};color:${c};font-size:11px;font-weight:600">${t}${extra}</span>`; };
+
+function renderHTML(r) {
+  const usd = (n) => (r.fx && n != null ? ` <span style="color:#777">≈ $${Math.round(n * r.fx.rate)}</span>` : '');
+  const top = r.items.filter((x) => x.total).slice(0, 5);
+  const cell = 'padding:8px 10px;border-bottom:1px solid #eee;vertical-align:top;font-size:13px';
+  const dest = (x) => `
+  <div style="border:1px solid #e3e3e3;border-radius:10px;padding:14px 16px;margin:0 0 14px">
+    <div style="font-size:16px;font-weight:700">${esc(x.name)} <span style="font-weight:400;color:#777;font-size:13px">${esc(x.country)}${x.total ? ` · score ${x.score}` : ''}</span></div>
+    <div style="color:#555;font-size:13px;margin:4px 0 10px">${esc(x.why)}</div>
+    <table style="border-collapse:collapse;width:100%">
+      <tr><td style="${cell};width:34%;color:#777">Transport options</td><td style="${cell}">${x.transport.length ? byMode(x.transport).map((o) => `
+        <div style="margin-bottom:8px"><b>${MODE[o.mode]}</b> · ${en(o.grade)} ${o.from ? `· ${en(o.from)} → ${en(o.to)}` : ''} ${pill(o.label)}<br>
+        ${o.roundTrip != null ? `Round trip <b>${won(o.roundTrip)}</b>${usd(o.roundTrip)}${o.oneWay ? ` <span style="color:#777">(${won(o.oneWay)} each way)</span>` : ''}` : '<span style="color:#777">Fare on booking site</span>'}
+        ${o.durationMin ? ` · ${dur(o.durationMin)}` : ''}${o.departures ? ` · ${o.departures} departures that day` : ''}
+        ${o.others.length ? `<br><span style="color:#555;font-size:12px">Also from ${o.others.map((x) => `${en(x.from)}${x.roundTrip != null ? ' ' + won(x.roundTrip) : ''}`).join(', ')}</span>` : ''}
+        <br><span style="color:#888;font-size:12px">${esc(o.note)} Checked ${stamp(o.checkedAt)}. <a href="${esc(o.link.url)}">${esc(o.link.label)}</a></span></div>`).join('') : `<span style="color:#777">No transport prices found${x.errors.length ? ' (' + esc(x.errors[0]) + ')' : ''}.</span>`}</td></tr>
+      <tr><td style="${cell};color:#777">Cheapest round trip</td><td style="${cell}">${x.best ? `<b>${won(x.best.roundTrip)}</b>${usd(x.best.roundTrip)} by ${MODE[x.best.mode].toLowerCase()}` : '—'}</td></tr>
+      <tr><td style="${cell};color:#777">Accommodation</td><td style="${cell}">${x.hotel && x.hotel.cheapest ? `<b>${won(x.hotel.cheapest.nightly)}</b> / night${usd(x.hotel.cheapest.nightly)} · ${esc(x.hotel.cheapest.name)} (${esc(x.hotel.cheapest.kind)}${x.hotel.cheapest.rating ? `, ★ ${x.hotel.cheapest.rating}` : ''}) ${x.hotel.fresh ? pill('live') : pill('cached', ` · ${x.hotel.ageDays} days old`)}
+        ${x.hotel.wellRated ? `<br><span style="color:#555">Well rated: ${esc(x.hotel.wellRated.name)} ${won(x.hotel.wellRated.nightly)} / night, ★ ${x.hotel.wellRated.rating}</span>` : ''}
+        <br><span style="color:#888;font-size:12px">For ${fdate(x.hotel.dates.start)} – ${fdate(x.hotel.dates.end)}. Checked ${stamp(x.hotel.checkedAt)}. ${x.hotel.cheapest.link ? `<a href="${esc(x.hotel.cheapest.link)}">Property site</a> · ` : ''}<a href="${esc(x.hotel.searchUrl)}">Google Hotels</a></span>` : '<span style="color:#777">Not priced yet</span>'}</td></tr>
+      ${x.spend ? `<tr><td style="${cell};color:#777">Food and local transport</td><td style="${cell}"><b>${won(x.spend.food + x.spend.local)}</b>${usd(x.spend.food + x.spend.local)} for ${x.spend.days} days ${pill('guide')}<br>
+        <span style="color:#555">Meals about ${money(x.spend.foodPerDay, x.spend.cur)} a day, buses and trains about ${money(x.spend.localPerDay, x.spend.cur)} a day.</span>
+        <br><span style="color:#555">Try: ${esc(x.spend.eat)}</span></td></tr>
+      <tr><td style="${cell};color:#777">Sights</td><td style="${cell}">${x.spend.sights.map((s) => `${esc(s.name)} <span style="color:#777">${s.fee === 0 ? 'free' : s.fee == null ? 'fee: check on site' : money(s.fee, x.spend.cur)}</span>`).join('<br>')}
+        <br><span style="color:#888;font-size:12px">Entry fees about ${won(x.spend.entry)} in all ${pill('guide')}${x.spend.unknownFees ? ` · ${x.spend.unknownFees} not included (check on site)` : ''}</span></td></tr>` : ''}
+      <tr><td style="${cell};color:#777">Estimated total</td><td style="${cell}">${x.total ? `<b style="font-size:15px">${won(x.total)}</b>${usd(x.total)} ${pill('estimate')}<br><span style="color:#888;font-size:12px">Round trip ${won(x.best.roundTrip)} + ${x.nights} nights ${won(x.hotel.cheapest.nightly * x.nights)}${x.spend ? ` + food and local transport ${won(x.spend.food + x.spend.local)} + entry fees ${won(x.spend.entry)}` : ''}. One person.</span>` : '—'}</td></tr>
+      <tr><td style="${cell};color:#777">Suggested trip</td><td style="${cell}">${esc(x.suggest)}</td></tr>
+      <tr><td style="${cell};color:#777">Travel dates</td><td style="${cell}">Weekends this month: ${r.weekends.map((w) => fdate(w.start) + '–' + fdate(w.end).replace(/^\w+, /, '')).join(' · ') || '—'}<br><span style="color:#888;font-size:12px">Prices above were checked for ${fdate(r.weekend.start)} – ${fdate(r.weekend.end)}.</span></td></tr>
+      ${x.flags.length ? `<tr><td style="${cell};color:#777">Deal signals</td><td style="${cell};color:#0f7a43"><b>${x.flags.map(esc).join('<br>')}</b></td></tr>` : ''}
+    </table>
+  </div>`;
+  return `<!doctype html><html><body style="margin:0;background:#f5f5f3;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1a1a1a">
+<div style="max-width:720px;margin:0 auto;padding:24px 16px">
+  <div style="font-size:13px;color:#777">TravelWatch monthly report${r.preview ? ' · PREVIEW (no new searches)' : ''}</div>
+  <h1 style="font-size:24px;margin:4px 0 6px">Trips from Seoul · ${monthName(r.month)}</h1>
+  <div style="font-size:13px;color:#555">Researched ${stamp(r.generatedAt)} · ${r.items.length} destinations · ${r.serpUsed} SerpApi searches used${r.fx ? ` · USD at ${r.fx.rate.toFixed(6)} per won (${r.fx.date})` : ''}</div>
+
+  <h2 style="font-size:18px;margin:26px 0 10px">A. Best deals this month</h2>
+  ${top.length ? `<table style="border-collapse:collapse;width:100%;background:#fff;border:1px solid #e3e3e3;border-radius:10px">
+    <tr style="text-align:left;color:#777;font-size:12px"><th style="${cell}">#</th><th style="${cell}">Destination</th><th style="${cell}">Getting there</th><th style="${cell}">Stay</th><th style="${cell}">Food &amp; sights</th><th style="${cell}">Est. total</th></tr>
+    ${top.map((x, i) => `<tr><td style="${cell}">${i + 1}</td><td style="${cell}"><b>${esc(x.name)}</b>${x.flags.length ? ' <span style="color:#0f7a43">●</span>' : ''}</td><td style="${cell}">${won(x.best.roundTrip)} ${MODE[x.best.mode].toLowerCase()}${x.travelMin ? `<br><span style="color:#888">${dur(x.travelMin)}</span>` : ''}</td><td style="${cell}">${won(x.hotel.cheapest.nightly)}/night</td><td style="${cell}">${x.spend ? won(x.spend.total) : '—'}</td><td style="${cell}"><b>${won(x.total)}</b>${usd(x.total)}</td></tr>`).join('')}
+  </table>` : '<p style="color:#777">No destination could be fully priced this month. See the details below.</p>'}
+
+  <h2 style="font-size:18px;margin:26px 0 10px">B. Best overall recommendation</h2>
+  ${r.bestOverall ? `<div style="background:#fff;border:1px solid #cfe3d6;border-radius:10px;padding:14px 16px"><b style="font-size:16px">${esc(r.bestOverall.name)}</b> · about <b>${won(r.bestOverall.total)}</b>${usd(r.bestOverall.total)} for ${esc(r.bestOverall.suggest)}<br><span style="color:#555;font-size:13px">${esc(r.bestOverall.why)} Best mix of price, travel time (${dur(r.bestOverall.travelMin) || 'n/a'}) and what there is to see without a car.</span></div>` : '<p style="color:#777">Not enough prices this month.</p>'}
+
+  <h2 style="font-size:18px;margin:26px 0 10px">C. Price alerts</h2>
+  ${r.alerts.length ? r.alerts.map((a) => `<div style="margin-bottom:6px"><b>${esc(a.name)}</b>: ${a.flags.map(esc).join('; ')}</div>`).join('') : `<p style="color:#777;font-size:13px">No unusual drops this month.${r.items.every((x) => x.historyCount < 2) ? ' Price history is still building: alerts compare against earlier months, so they start after two reports.' : ''}</p>`}
+
+  <h2 style="font-size:18px;margin:26px 0 10px">D. Destination comparisons</h2>
+  ${r.items.map(dest).join('')}
+
+  <div style="font-size:12px;color:#777;line-height:1.5;margin-top:20px">
+    <b>How to read this.</b> ${pill('live')} fetched during this report. ${pill('cached')} a stored price: Aviasales fares other travellers found, or a hostel price TravelWatch checked in an earlier month (to save searches it re-checks a destination when that price is over ${r.maxAge} days old or the destination looks promising). ${pill('estimate')} a calculation, not a fare. ${pill('guide')} food, local transport and entry fees are TravelWatch's typical budget figures (reviewed ${GUIDE_REVIEWED}), not live prices; foreign amounts are converted at ${r.fx && r.fx.per && Object.keys(r.fx.per).length ? "today's rate" : 'a rough fixed rate'}. ${pill('timetable')} the schedule is live but the fare must be checked on the booking site.
+    Ferries are not compared: no ferry operator offers a price feed. Prices can change before you book.
+    ${r.problems.length ? `<br><br><b>Sources that failed this month:</b> ${r.problems.slice(0, 6).map(esc).join(' · ')}` : ''}
+  </div>
+</div></body></html>`;
+}
+
+function renderText(r) {
+  const lines = [`Trips from Seoul · ${monthName(r.month)}`, `Researched ${stamp(r.generatedAt)}. Estimates are marked; fares labelled live/cached.`, ''];
+  lines.push('Best deals:');
+  r.items.filter((x) => x.total).slice(0, 5).forEach((x, i) => lines.push(`${i + 1}. ${x.name}: about ${won(x.total)} (${MODE[x.best.mode].toLowerCase()} ${won(x.best.roundTrip)} round trip [${x.best.label}] + ${x.nights} nights at ${won(x.hotel.cheapest.nightly)} [${x.hotel.fresh ? 'live' : 'cached'}]${x.spend ? ` + food, transit and sights ${won(x.spend.total)} [guide]` : ''})`));
+  if (r.bestOverall) lines.push('', `Best overall: ${r.bestOverall.name}, about ${won(r.bestOverall.total)}.`);
+  if (r.alerts.length) lines.push('', 'Price alerts:', ...r.alerts.map((a) => `- ${a.name}: ${a.flags.join('; ')}`));
+  return lines.join('\n');
+}

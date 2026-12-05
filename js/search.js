@@ -38,6 +38,9 @@
       if (q.ret && q.ret <= q.date) q.ret = addDays(q.date, 7);
       if (q.checkOut && q.checkOut <= q.checkIn) q.checkOut = addDays(q.checkIn, 3);
     }
+    const fq = s.q.flight;
+    if (!fq.legs || fq.legs.length < 2) fq.legs = [{ from: 'Barcelona (BCN)', to: 'Rome (FCO)', date: addDays(soon, 20) }, { from: 'Rome (FCO)', to: 'Prague (PRG)', date: addDays(soon, 25) }];
+    fq.legs.forEach((l, i) => { if (!l.date || l.date < t) l.date = addDays(soon, i * 4); });
     s.sort = s.sort || {};
     s.f = s.f || {};
     for (const [c] of CATS) s.f[c] = Object.assign({ exOps: [], maxPrice: null, maxDur: null, transfers: 'any', times: [], live: true, demo: true, types: [], rooms: [], minRating: 0, bag: false, official: false }, s.f[c] || {});
@@ -61,23 +64,24 @@
     const s = st();
     const cat = s.cat;
     const q = Object.assign({}, s.q[cat]);
+    if (cat === 'flight') { if (q.trip === 'multi') { q.legs = q.legs.map((l) => Object.assign({}, l)); syncMulti(q); delete q.ret; delete q.flex; } else delete q.legs; }
     const err = validate(cat, q);
     if (err) { h().toast(err); return; }
     const key = qKey(cat, q);
     const cached = readCache()[key];
     status = await Providers.status();
     if (!force && cached && Date.now() - Date.parse(cached.at) < CACHE_MIN * 60e3) {
-      Object.assign(R, cached, { key, cat, state: 'done', fromCache: true, open: {} });
+      Object.assign(R, cached, { key, cat, state: 'done', fromCache: true, open: {}, mc: {} });
       paint();
       return;
     }
-    Object.assign(R, { key, cat, state: 'loading', runs: [], results: [], meta: {}, calendar: null, fromCache: false, open: {} });
+    Object.assign(R, { key, cat, state: 'loading', runs: [], results: [], meta: {}, calendar: null, fromCache: false, open: {}, mc: {} });
     remember(cat, q);
     paint();
     const demo = h().S.prefs.showDemo;
     const [out, cal] = await Promise.all([
       Providers.search(cat, q, { demo }),
-      cat === 'flight' ? Providers.calendar(q, { demo }) : Promise.resolve(null),
+      cat === 'flight' && q.trip !== 'multi' ? Providers.calendar(q, { demo }) : Promise.resolve(null),
     ]);
     if (R.key !== key) return; // a newer search started
     const meta = Object.assign({}, ...out.runs.map((r) => r.meta || {}));
@@ -89,6 +93,13 @@
   function validate(cat, q) {
     const today = h().isoDay(h().today());
     if (cat === 'stay' || cat === 'attraction') { if (!q.to || !q.to.trim()) return 'Enter a destination.'; }
+    else if (cat === 'flight' && q.trip === 'multi') {
+      for (const [i, l] of q.legs.entries()) {
+        if (!l.from || !l.to || !l.from.trim() || !l.to.trim()) return `Flight ${i + 1}: enter where you are leaving from and going to.`;
+        if (!l.date) return `Flight ${i + 1}: pick a date.`;
+        if (i && l.date < q.legs[i - 1].date) return `Flight ${i + 1} can't leave before flight ${i}.`;
+      }
+    }
     else if (!q.from || !q.to || !q.from.trim() || !q.to.trim()) return 'Enter where you are leaving from and going to.';
     if (cat === 'flight' && (!Places.airport(q.from) || !Places.airport(q.to)) && !status.serpapi) { /* demo works with any text */ }
     const d = q.date || q.checkIn;
@@ -100,7 +111,7 @@
 
   function remember(cat, q) {
     const s = st();
-    const label = cat === 'stay' || cat === 'attraction' ? q.to : `${cityOf(q.from)} → ${cityOf(q.to)}`;
+    const label = cat === 'stay' || cat === 'attraction' ? q.to : cat === 'flight' && q.trip === 'multi' ? [q.legs[0].from, ...q.legs.map((l) => l.to)].map(cityOf).join(' → ') : `${cityOf(q.from)} → ${cityOf(q.to)}`;
     s.recent = [{ cat, q, label }, ...s.recent.filter((x) => !(x.cat === cat && x.label === label))].slice(0, 6);
     h().save();
   }
@@ -133,7 +144,22 @@
     const num = (name, val, max = 9) => `<input type="number" name="${name}" value="${val || 1}" min="1" max="${max}">`;
     let f;
     if (c === 'flight') {
-      f = `<div class="trip-type seg" role="group" aria-label="Trip type">${[['round', 'Round trip'], ['one', 'One way']].map(([k, l]) => `<button type="button" data-action="s-trip" data-trip="${k}" aria-pressed="${q.trip === k}">${l}</button>`).join('')}</div>
+      const tripSeg = `<div class="trip-type seg" role="group" aria-label="Trip type">${[['round', 'Round trip'], ['one', 'One way'], ['multi', 'Multi-city']].map(([k, l]) => `<button type="button" data-action="s-trip" data-trip="${k}" aria-pressed="${q.trip === k}">${l}</button>`).join('')}</div>`;
+      const dl = `<datalist id="airports">${Places.airports.map((a) => `<option value="${a.city} (${a.code})">${a.country}</option>`).join('')}</datalist>`;
+      if (q.trip === 'multi') {
+        f = `${tripSeg}
+        <ol class="mc-legs">${q.legs.map((l, i) => `<li class="mc-leg">
+          <span class="mc-n" aria-hidden="true">${i + 1}</span>
+          ${field('From', inp(`leg-${i}-from`, l.from, `list="airports" placeholder="City or airport" aria-label="Flight ${i + 1} from"`))}
+          ${field('To', inp(`leg-${i}-to`, l.to, `list="airports" placeholder="City or airport" aria-label="Flight ${i + 1} to"`))}
+          ${field('Date', `<input type="date" name="leg-${i}-date" value="${esc(l.date || '')}" min="${i ? esc(q.legs[i - 1].date || minD) : minD}" aria-label="Flight ${i + 1} date">`)}
+          <button type="button" class="icon-btn mc-del" data-action="s-leg-del" data-i="${i}" aria-label="Remove flight ${i + 1}" ${q.legs.length <= 2 ? 'disabled' : ''}>${h().icon('x')}</button>
+        </li>`).join('')}</ol>
+        <div class="row mc-foot">${q.legs.length < 5 ? `<button type="button" class="btn btn-sm" data-action="s-leg-add">${h().icon('plus')}Add flight</button>` : '<span class="muted">Up to 5 flights</span>'}
+          ${field('Travellers', num('adults', q.adults), 'mc-trav')}</div>
+        ${dl}`;
+      } else
+      f = `${tripSeg}
         <div class="sgrid sgrid-flight">
           ${field('From', inp('from', q.from, 'list="airports" placeholder="City or airport" required'), 'f-from')}
           <button type="button" class="icon-btn swap" data-action="s-swap" aria-label="Swap origin and destination">${h().icon('swap')}</button>
@@ -143,7 +169,7 @@
           ${field('Travellers', num('adults', q.adults))}
         </div>
         <label class="switch flex-sw"><input type="checkbox" name="flex" ${q.flex ? 'checked' : ''}><span class="track"></span><span class="lbl">Flexible dates: show the cheapest days nearby</span></label>
-        <datalist id="airports">${Places.airports.map((a) => `<option value="${a.city} (${a.code})">${a.country}</option>`).join('')}</datalist>`;
+        ${dl}`;
     } else if (c === 'train' || c === 'bus') {
       f = `<div class="sgrid sgrid-ground">
           ${field('From', inp('from', q.from, 'placeholder="City or station" required'), 'f-from')}
@@ -342,7 +368,58 @@
       </div>
       <div class="res-actions">${trackBtn(r)}${bookBtn(r, r.bookLabel && r.bookLabel !== 'Demo only' ? r.bookLabel.replace(/ website$/, '') : 'Book')}</div>
       ${legs || r.baggage ? `<div class="res-foot">${r.baggage ? `<span class="muted">${esc(r.baggage)}</span>` : ''}${legs}</div>` : ''}
+      ${r.multi ? mcPanel(r) : ''}
     </article>`;
+  }
+
+  /* ---------- multi-city ---------- */
+  // Google Flights prices a multi-city trip as a whole, but lists one leg at a time: each option here is
+  // a first flight, and choosing the next flight asks Google again (one SerpApi search per leg).
+  const mcState = (id) => (R.mc[id] = R.mc[id] || { picks: [], options: null, loading: false, error: null });
+  const legLine = (o) => `${timeOf(o.depLocal)}–${timeOf(o.arrLocal)}${dayShift(o.depLocal, o.arrLocal) ? `<sup>+${dayShift(o.depLocal, o.arrLocal)}</sup>` : ''} · ${durText(o.durMin)} · ${o.transfers ? plural(o.transfers, 'stop') : 'Nonstop'}`;
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  function mcPanel(r) {
+    const esc = h().esc, H = h();
+    const plan = r.params.legs || [];
+    const m = R.mc[r.id] || { picks: [] };
+    const cost = r.mode === 'demo' ? '' : ' · uses 1 search';
+    const rows = plan.slice(1).map((l, k) => {
+      const i = k + 1, pick = m.picks[k];
+      const head = `<span class="mc-n">${i + 1}</span><div class="mc-what"><b>${esc(cityOf(l.from))} → ${esc(cityOf(l.to))}</b><small class="muted">${H.fdw(l.date)}</small></div>`;
+      if (pick) return `<li class="mc-row done">${head}<div class="mc-pick"><div><b>${esc(pick.operator)}</b> <small class="muted">${esc(pick.flightNumbers || '')}</small><br><small>${legLine(pick)}</small></div></div>
+        <button class="link" data-action="s-mc-undo" data-rid="${esc(r.id)}" data-i="${k}">Change</button></li>`;
+      if (k !== m.picks.length) return `<li class="mc-row">${head}<div class="mc-pick muted"><small>Choose flight ${i} first</small></div></li>`;
+      if (m.loading) return `<li class="mc-row">${head}<div class="mc-pick muted" aria-busy="true"><small>Finding flights…</small></div></li>`;
+      const body = m.options ? `<ul class="mc-opts">${m.options.length ? m.options.map((o) => `<li>
+          ${o.operatorLogo ? `<img class="op-logo" src="${esc(o.operatorLogo)}" alt="" loading="lazy">` : `<span class="op-ic">${H.icon('plane')}</span>`}
+          <div><b>${esc(o.operator)}</b> <small class="muted">${esc(o.flightNumbers || '')}</small><br><small>${legLine(o)}</small></div>
+          <div class="mc-price">${o.price != null ? `<b>${H.money(o.price)}</b><small class="muted">trip total</small>` : '<small class="muted">Price on Google Flights</small>'}</div>
+          <button class="btn btn-sm" data-action="s-mc-pick" data-rid="${esc(r.id)}" data-oid="${esc(o.id)}">Choose</button></li>`).join('') : `<li class="mc-none muted">${r.mode === 'demo' ? 'No flights found for this leg.' : `Google Flights has no flights for this leg that can be booked together with this first flight. This is common with low-cost airlines. Try another first flight, or book the legs separately on <a class="link" href="${esc(r.bookUrl)}" target="_blank" rel="noopener">Google Flights</a>.`}</li>`}</ul>`
+        : `<button class="btn btn-sm" data-action="s-mc-next" data-rid="${esc(r.id)}">Choose flight ${i + 1}${cost}</button>${m.error ? `<small class="bad">${esc(m.error)}</small>` : ''}`;
+      return `<li class="mc-row open">${head}<div class="mc-pick">${body}</div></li>`;
+    });
+    const all = m.picks.length === plan.length - 1;
+    const total = all ? [r, ...m.picks].reduce((p, o) => (o.price != null ? o.price : p), null) : null;
+    return `<div class="mc-panel"><div class="mc-head"><b>Rest of the trip</b><span class="muted">${all ? `All flights chosen · whole trip ${H.money(total)} per traveller` : (r.mode === 'demo' ? 'Sample prices for the whole trip starting with this flight. Choose the next flights here.' : `Price shown is Google's lowest for the whole trip starting with this flight. Choose the next flights here or on ${esc(r.bookLabel)}.`)}</span></div>
+      <ol class="mc-rows">${rows.join('')}</ol></div>`;
+  }
+  async function mcNext(id) {
+    const root = R.results.find((x) => x.id === id);
+    if (!root) return;
+    const m = mcState(id);
+    const prev = m.picks[m.picks.length - 1] || root;
+    m.loading = true; m.error = null; paint();
+    try { m.options = (await Providers.nextLeg(prev)).sort((a, b) => (a.price ?? 1e9) - (b.price ?? 1e9)); }
+    catch (e) { m.error = e.message; }
+    m.loading = false; paint();
+  }
+  // What gets tracked: the first flight, any later flights chosen, and the latest whole-trip price.
+  function mcComposite(root) {
+    const m = R.mc[root.id] || { picks: [] };
+    const chosen = [root, ...m.picks];
+    const last = { price: chosen.reduce((p, o) => (o.price != null ? o.price : p), null) };
+    const sum = (o) => ({ from: o.from, to: o.to, dep: o.depLocal, arr: o.arrLocal, operator: o.operator, line: o.flightNumbers, durMin: o.durMin, transfers: o.transfers });
+    return Object.assign({}, root, { price: last.price, multi: Object.assign({}, root.multi, { plan: root.params.legs, chosen: chosen.map(sum) }) });
   }
 
   const cover = (r) => (r.image ? `<img src="${h().esc(r.image)}" alt="${h().esc(r.title)}" loading="lazy" referrerpolicy="no-referrer">` : Scenes.forResult(r));
@@ -461,6 +538,7 @@
     const tripOpts = `<option value="">No trip</option>${H.S.trips.map((x) => `<option value="${esc(x.id)}" ${trip && trip.id === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}<option value="__new">New trip…</option>`;
     const summary = isAttr ? `<b>${esc(r.title)}</b><span class="muted">${esc(r.location || '')}</span>`
       : r.cat === 'stay' ? `<b>${esc(r.title)}</b><span class="muted">${esc(r.location)} · ${H.fd(q.checkIn)} – ${H.fd(q.checkOut)}${r.room ? ' · ' + esc(r.room) : ''}</span>`
+      : r.multi ? `<b>${esc([r.multi.plan[0].from, ...r.multi.plan.map((l) => l.to)].map(cityOf).join(' → '))}</b><span class="muted">Multi-city · ${r.multi.plan.length} flights · ${H.fd(r.multi.plan[0].date)} – ${H.fd(r.multi.plan[r.multi.plan.length - 1].date)} · ${r.multi.chosen.length} of ${r.multi.plan.length} chosen</span>`
       : `<b>${esc(cityOf(r.from))} → ${esc(cityOf(r.to))}</b><span class="muted">${esc(r.operator)} · ${H.fdw(q.date)} · ${timeOf(r.depLocal)}–${timeOf(r.arrLocal)} · ${durText(r.durMin)}</span>`;
     const priceBlock = isAttr ? `
         <label class="field"><span>Visit dates to watch</span><input type="text" name="dates" value="${esc(q.date || '')}" placeholder="2026-12-29, 2026-12-30"><small>Separate dates with commas.</small></label>
@@ -505,6 +583,7 @@
     if (r.mode === 'demo') return 'Demo: use “Simulate price check” on the tracker to see how alerts work.';
     if (r.provider === 'transitous') return 'Checks once a day that this connection still runs. Log fares yourself to build price history.';
     if (r.provider === 'wikipedia') return 'Reminds you about these dates. No live ticket feed exists for this attraction.';
+    if (r.multi) return `Off by default. Turn on to re-check Google's lowest whole-trip price starting with your first flight every ${h().S.prefs.providerEvery} hours (1 search each).`;
     return `Off by default for flights and stays. Turn on to re-check ${Providers.byId(r.provider).name.replace(/ via SerpApi$/, '')} every ${h().S.prefs.providerEvery} hours while TravelWatch is open.`;
   }
   // Live flights and stays use paid provider searches, so they start unmonitored until you turn it on.
@@ -518,8 +597,15 @@
     const q = s.q[s.cat];
     for (const el of form.elements) {
       if (!el.name) continue;
+      const lm = el.name.match(/^leg-(\d+)-(from|to|date)$/);
+      if (lm) { if (q.legs[+lm[1]]) q.legs[+lm[1]][lm[2]] = el.value; continue; }
       q[el.name] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Math.max(1, +el.value || 1) : el.value;
     }
+    if (s.cat === 'flight' && q.trip === 'multi') syncMulti(q);
+  }
+  // Keep the single-trip fields in step with the legs (labels, trips and recents use them).
+  function syncMulti(q) {
+    q.from = q.legs[0].from; q.to = q.legs[q.legs.length - 1].to; q.date = q.legs[0].date;
   }
 
   function onClick(e, a) {
@@ -527,6 +613,22 @@
     switch (d.action) {
       case 's-cat': readForm(); s.cat = d.cat; h().save(); h().render(true); if (R.cat !== s.cat) R.state = 'idle'; return true;
       case 's-trip': readForm(); s.q.flight.trip = d.trip; h().save(); h().render(true); return true;
+      case 's-leg-add': {
+        readForm(); const L = s.q.flight.legs, last = L[L.length - 1];
+        L.push({ from: last.to, to: '', date: last.date ? addDays(last.date, 4) : '' });
+        h().save(); h().render(true);
+        const inp = document.querySelector(`[name="leg-${L.length - 1}-to"]`); if (inp) inp.focus();
+        return true;
+      }
+      case 's-leg-del': readForm(); if (s.q.flight.legs.length > 2) s.q.flight.legs.splice(+d.i, 1); h().save(); h().render(true); return true;
+      case 's-mc-next': mcNext(d.rid); return true;
+      case 's-mc-pick': {
+        const m = R.mc[d.rid]; const o = m && (m.options || []).find((x) => x.id === d.oid);
+        if (!o) return true;
+        m.picks.push(o); m.options = null; m.error = null; paint();
+        return true;
+      }
+      case 's-mc-undo': { const m = R.mc[d.rid]; if (m) { m.picks = m.picks.slice(0, +d.i); m.options = null; m.error = null; } paint(); return true; }
       case 's-swap': { readForm(); const q = s.q[s.cat]; [q.from, q.to] = [q.to, q.from]; h().save(); h().render(true); return true; }
       case 's-sort': s.sort[R.cat] = d.sort; h().save(); paint(); return true;
       case 's-transfers': s.f[R.cat].transfers = d.v; h().save(); paint(); return true;
@@ -544,7 +646,7 @@
         if (again && !again.disabled) again.focus();
         return true;
       }
-      case 's-track': { const r = R.results.find((x) => x.id === d.rid); if (r) track(r); return true; }
+      case 's-track': { const r = R.results.find((x) => x.id === d.rid); if (r) track(r.multi ? mcComposite(r) : r); return true; }
       case 's-pick-day': readForm(); s.q.flight.date = d.date; if (s.q.flight.ret && s.q.flight.ret < d.date) s.q.flight.ret = addDays(d.date, 7); h().save(); h().render(true); run(); return true;
       case 's-example': readForm(); Object.assign(s.q[s.cat], JSON.parse(d.v)); h().save(); h().render(true); run(); return true;
       case 's-recent': { const r = s.recent[+d.i]; s.cat = r.cat; s.q[r.cat] = Object.assign({}, s.q[r.cat], r.q); h().save(); h().render(true); run(); return true; }
@@ -562,7 +664,7 @@
     const s = st();
     if (el.closest('#sform')) {
       readForm(); h().save();
-      if (el.name === 'date' || el.name === 'checkIn' || el.name === 'flex' || el.name === 'trip') h().render(true);
+      if (el.name === 'date' || el.name === 'checkIn' || el.name === 'flex' || el.name === 'trip' || /^leg-\d+-date$/.test(el.name)) h().render(true);
       return true;
     }
     if (el.dataset.sf) {

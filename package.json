@@ -1,0 +1,11 @@
+{
+  "name": "travelwatch",
+  "private": true,
+  "description": "Travel price tracker. No build step; this file only lists what the Netlify functions need.",
+  "scripts": {
+    "start": "node serve.js"
+  },
+  "dependencies": {
+    "@netlify/blobs": "^11.1.12"
+  }
+}

@@ -29,11 +29,29 @@ set (`/.netlify/functions/providers?p=status`).
 Transitous, Wikipedia, Sagrada Watcher and SerpApi (Google Flights and Google Hotels) have been tested against the
 real services. The Travelpayouts and Viator adapters were tested against their documented response formats, not with real keys.
 
+### Multi-city flights
+
+Google Flights prices a multi-city trip as a whole but lists one flight at a time. A multi-city search uses **one**
+SerpApi search and lists options for the first flight, each priced for the whole trip. **Choose flight 2** (and 3, …)
+uses one more search per flight, only when you click it. Some first flights, often on low-cost airlines, can't be booked
+together with later flights; Google then returns nothing for the next flight, and SerpApi doesn't count that search.
+Monitoring a multi-city tracker re-checks the lowest whole-trip price that starts with your first flight.
+
 ### Monitoring and quota
 
 SerpApi is only used when you click Search, Refresh or **Check now**, or for a flight or stay where you turned **Automatic monitoring** on. Monitoring is off by default for flights and stays. Other monitored trackers are re-checked every 15 minutes while TravelWatch is open. Keyed providers are only called again
 after **Settings → Checking → Re-check tracked prices every** (default 6 hours), so ten tracked flights cost about 40 SerpApi
 searches a day. Raise the interval if you are on the free plan.
+
+### Monthly trip report
+
+The monthly report (see [REPORT.md](REPORT.md)) also uses these sources:
+
+- the public TAGO train and express bus APIs from data.go.kr (`DATA_GO_KR_KEY`, free);
+- Frankfurter exchange rates (free, no key);
+- Resend for the email (`RESEND_API_KEY`).
+
+Its SerpApi use is limited by **SerpApi searches per report** and by the hostel price cache.
 
 ## Researched but not wired in
 

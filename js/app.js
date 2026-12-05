@@ -219,6 +219,7 @@
   const durText = (m) => (m == null ? '' : m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ' ' + (m % 60) + ' min' : ''}` : `${m} min`);
   const whenText = (t) => {
     if (t.kind === 'stay') return `${fd(t.checkIn)} – ${fd(t.checkOut)} · ${plural(nightsOf(t), 'night')}`;
+    if (t.multiCity) return `Multi-city · ${fd(t.date)} – ${fd(t.endDate)} · ${plural(t.multiCity.length, 'flight')} · ${plural(t.passengers || 1, 'traveller')}`;
     if (isTransport(t)) return `${fdw(t.date)}${t.depTime ? ' · ' + t.depTime : ''} · ${plural(t.passengers || 1, 'traveller')}`;
     return (t.dates || []).map((d) => fd(d)).join(', ') + (t.times && t.times.length ? ' · ' + t.times.join(', ') : '');
   };
@@ -593,12 +594,12 @@
       ['Deal status', tonePill(m.deal.label, m.deal.tone)], ['Maximum you would pay', t.maxPrice ? money(t.maxPrice) + ' / night' : '—'],
       ['Availability', `<span class="${a.tone === 'warn' ? 'warn' : a.tone === 'bad' ? 'bad' : 'good'}">${esc(a.text)}</span>`], ['Guest rating', t.rating ? `★ ${t.rating} <span class="muted">(${Number(t.reviews || 0).toLocaleString()})</span>` : '—'],
     ] : [
-      ['Route', esc(t.place)], ['Departure', `${fdw(t.date)}${t.depTime ? ' · ' + t.depTime + (t.arrTime ? '–' + t.arrTime : '') : ''}${t.roundTrip ? `<br><span class="muted">Return ${fd(t.roundTrip)}</span>` : ''}`],
-      [t.kind === 'flight' ? 'Airline · cabin' : 'Operator', `${esc(t.operator || t.carrier || '—')}${t.kind === 'flight' ? ' · ' + esc(t.cabin || 'Economy') : ''}`], ['Current fare', `<b class="xl ${m.cur <= t.target ? 'good' : ''}">${money(m.cur)}</b> <span class="muted">per traveller${t.roundTrip ? ', round trip' : ''}</span>`],
+      ['Route', esc(t.place)], [t.multiCity ? 'Dates' : 'Departure', t.multiCity ? `${fd(t.date)} – ${fd(t.endDate)}<br><span class="muted">${plural(t.multiCity.length, 'flight')}, multi-city</span>` : `${fdw(t.date)}${t.depTime ? ' · ' + t.depTime + (t.arrTime ? '–' + t.arrTime : '') : ''}${t.roundTrip ? `<br><span class="muted">Return ${fd(t.roundTrip)}</span>` : ''}`],
+      [t.kind === 'flight' ? 'Airline · cabin' : 'Operator', `${esc(t.operator || t.carrier || '—')}${t.kind === 'flight' ? ' · ' + esc(t.cabin || 'Economy') : ''}`], ['Current fare', `<b class="xl ${m.cur <= t.target ? 'good' : ''}">${money(m.cur)}</b> <span class="muted">per traveller${t.roundTrip ? ', round trip' : t.multiCity ? ', whole trip' : ''}</span>`],
       [`Total for ${plural(t.passengers || 1, 'traveller')}`, money(m.total)], ['Target price', `<span class="good">${money(t.target)}</span>`],
       [lowLabel, `${money(m.low)} <span class="muted">${fd(m.lowAt)}</span>`], ['Highest recorded', money(m.high)],
       ['Deal status', tonePill(m.deal.label, m.deal.tone)], ['Maximum you would pay', t.maxPrice ? money(t.maxPrice) : '—'],
-      ['Journey', `${t.durMin ? durText(t.durMin) : '—'}${t.transfers != null ? ' · ' + (t.transfers ? plural(t.transfers, t.kind === 'flight' ? 'stop' : 'transfer') : t.kind === 'flight' ? 'nonstop' : 'direct') : ''}${t.baggage ? `<br><span class="muted">${esc(t.baggage)}</span>` : ''}`], ['Days to departure', String(daysUntil(t.date))],
+      ['Journey', t.multiCity ? `${plural(t.multiCity.length, 'flight')} · ${t.legs.filter((l) => !l.pending).length} chosen${t.baggage ? `<br><span class="muted">First flight: ${esc(t.baggage)}</span>` : ''}` : `${t.durMin ? durText(t.durMin) : '—'}${t.transfers != null ? ' · ' + (t.transfers ? plural(t.transfers, t.kind === 'flight' ? 'stop' : 'transfer') : t.kind === 'flight' ? 'nonstop' : 'direct') : ''}${t.baggage ? `<br><span class="muted">${esc(t.baggage)}</span>` : ''}`], ['Days to departure', String(daysUntil(t.date))],
     ];
     const histNote = t.demo ? 'Demo history' : `${plural(m.n, 'price')} recorded by TravelWatch${m.n === 1 ? '. A point is added each time it checks or you log a price' : ''}`;
     const ref = t.refHistory && t.refHistory.length > 2 ? `<section class="card"><div class="card-h"><h2>Route price history</h2><span class="sub">Lowest fare Google Flights saw for this route and date, by day (historical observations)</span>${t.insights ? tonePill(`Prices are ${t.insights.level}`, t.insights.level === 'low' ? 'good' : t.insights.level === 'high' ? 'bad' : 'neutral') : ''}</div>
@@ -644,8 +645,11 @@
 
   function legsCard(t) {
     if (!t.legs || t.legs.length < 1) return '';
-    return `<section class="card" style="margin-top:20px"><div class="card-h"><h2>Journey</h2><span class="sub">Scheduled times from the timetable</span></div>
-      <ol class="legs legs-lg">${t.legs.map((l) => `<li><b>${timeOf(l.dep)}</b> ${esc(l.from)} <span class="muted">→</span> <b>${timeOf(l.arr)}</b> ${esc(l.to)}<br><small class="muted">${esc(l.operator)}${l.line ? ' · ' + esc(l.line) : ''}</small></li>`).join('')}</ol></section>`;
+    const sub = t.multiCity ? 'Your flights. Flights not chosen yet can be picked when you book.' : 'Scheduled times from the timetable';
+    return `<section class="card" style="margin-top:20px"><div class="card-h"><h2>${t.multiCity ? 'Flights' : 'Journey'}</h2><span class="sub">${sub}</span></div>
+      <ol class="legs legs-lg">${t.legs.map((l) => l.pending
+        ? `<li><b>${esc(fdw(l.date))}</b> ${esc(l.from)} <span class="muted">→</span> ${esc(l.to)}<br><small class="muted">Not chosen yet</small></li>`
+        : `<li>${t.multiCity && l.dep ? `<small class="muted">${esc(fdw(l.dep.slice(0, 10)))}</small><br>` : ''}<b>${timeOf(l.dep)}</b> ${esc(l.from)} <span class="muted">→</span> <b>${timeOf(l.arr)}</b> ${esc(l.to)}<br><small class="muted">${esc(l.operator)}${l.line ? ' · ' + esc(l.line) : ''}</small></li>`).join('')}</ol></section>`;
   }
 
   function flexCalendar(t, m) {
@@ -806,6 +810,7 @@
         <div class="card pref-rows">${row('Check ticket availability every', '', `<select data-pref="checkEvery" style="width:140px" aria-label="Check frequency">${[1, 5, 15, 30].map((n) => `<option value="${n}" ${P.checkEvery === n ? 'selected' : ''}>${plural(n, 'minute')}</option>`).join('')}</select>`)}
           ${row('Re-check tracked prices every', 'Flights, stays and tickets from keyed providers. Each check uses one search from your provider allowance.', `<select data-pref="providerEvery" style="width:140px" aria-label="Price check frequency">${[3, 6, 12, 24].map((n) => `<option value="${n}" ${P.providerEvery === n ? 'selected' : ''}>${plural(n, 'hour')}</option>`).join('')}</select>`)}</div></section>
       ${providersSection()}
+      ${reportSection()}
       <section class="pref-section"><div><h2>Per tracker</h2><p>Monitoring and notifications are separate. Turning notifications off keeps monitoring running.</p></div>
         <div class="card pref-rows">${S.trackers.map((t) => row(esc(t.name), t.monitoring ? 'Monitoring on' : 'Monitoring paused', sw(t.id, 'notify', t.notify, 'Notifications for ' + t.name))).join('')}</div></section>
       <section class="pref-section"><div><h2>Data</h2><p>Demo items use sample prices so you can try every feature.</p></div>
@@ -833,6 +838,86 @@
   /* ---------- routing ---------- */
   const TITLES = { dashboard: 'Dashboard', search: 'Search', trackers: 'My Trackers', deals: 'Deals', tickets: 'Ticket Availability', trips: 'My Trips', budget: 'Budget', alerts: 'Notifications', preferences: 'Settings' };
   const route = () => (location.hash.slice(1) || 'dashboard');
+
+  /* ---------- monthly trip report (server side: netlify/report) ---------- */
+  // Reading the status is free. Changing settings or running a report needs the admin token
+  // (REPORT_ADMIN_TOKEN in Netlify), which this browser keeps in localStorage.
+  const REP_FN = '/.netlify/functions/report';
+  const REP_TOKEN = 'tw-report-token';
+  let rep = { loaded: false, ok: false, running: false };
+  async function loadReport() {
+    try {
+      const r = await fetch(REP_FN + '?action=status', { cache: 'no-store' });
+      if (!r.ok) throw new Error(r.status);
+      rep = Object.assign(rep, { loaded: true, ok: true }, await r.json());
+    } catch (e) { rep = Object.assign(rep, { loaded: true, ok: false }); }
+    if (route() === 'preferences') render(true);
+  }
+  async function repPost(body) {
+    const r = await fetch(REP_FN, { method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-token': localStorage.getItem(REP_TOKEN) || '' }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'Request failed (' + r.status + ')');
+    return j;
+  }
+  // Works the job forward from the app (each call runs about 9 seconds on the server) until it is done.
+  async function repPump() {
+    if (rep.running) return;
+    rep.running = true; render(true);
+    try {
+      for (let i = 0; i < 80; i++) {
+        const j = await repPost({ action: 'step' });
+        rep.progress = j;
+        if (route() === 'preferences') render(true);
+        if (!j.phase || j.phase === 'done') break;
+        if (j.busy) await new Promise((res) => setTimeout(res, 5000));
+      }
+    } catch (e) { toast(e.message); }
+    rep.running = false; rep.progress = null;
+    await loadReport();
+  }
+  const monthLabel = (m) => new Date(m + '-15T12:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  function reportSection() {
+    const head = `<div><h2>Monthly trip report</h2><p>On report day TravelWatch researches trips from Seoul (trains, express buses, flights, hostels, plus guide figures for food and sights), ranks them and emails a summary. It runs on Netlify on its own; the app does not need to be open.</p></div>`;
+    if (!rep.loaded) return `<section class="pref-section" id="report">${head}<div class="card empty">Loading…</div></section>`;
+    if (!rep.ok) return `<section class="pref-section" id="report">${head}<div class="card empty">The report runs on the server, so it needs the Netlify deploy or <code>node serve.js</code>.</div></section>`;
+    const c = rep.config, k = rep.keys || {}, job = rep.job;
+    const hasToken = !!localStorage.getItem(REP_TOKEN);
+    const pill = (on, yes, no) => `<span class="pill ${on ? 'live' : 'neutral'}">${on ? '<i></i>' + yes : no}</span>`;
+    const row = (title, sub, control) => `<div class="pref-row"><div class="txt"><b>${title}</b>${sub ? `<span>${sub}</span>` : ''}</div>${control}</div>`;
+    const num = (key, lo, hi, label) => `<input type="number" id="rep-${key}" min="${lo}" max="${hi}" value="${esc(c[key])}" style="width:90px" aria-label="${esc(label)}">`;
+    const running = job && job.phase !== 'done';
+    const prog = rep.progress || (job && { phase: job.phase, done: job.tasks.done, total: job.tasks.total, serpUsed: job.serpUsed });
+    const reports = (rep.reports || []).slice(0, 12);
+    return `<section class="pref-section" id="report">${head}
+      <div class="stack-v" style="gap:14px">
+        <div class="card pref-rows">
+          ${row('Status', c.enabled ? (rep.nextRun ? 'Next report ' + fd(rep.nextRun, { month: 'short', day: 'numeric', year: 'numeric' }) + ' (Korea time)' : 'On') : 'Paused: no reports are sent', pill(c.enabled, 'On', 'Paused'))}
+          ${running ? row(`${job.preview ? 'Preview' : 'Report'} for ${monthLabel(job.month)} is running`, `${prog.phase} · ${prog.done}/${prog.total} steps · ${prog.serpUsed} searches used`, hasToken ? `<div class="row"><button class="btn btn-sm" data-action="rep-continue" ${rep.running ? 'disabled' : ''}>${rep.running ? 'Working…' : 'Continue now'}</button><button class="btn btn-sm btn-danger" data-action="rep-cancel">Cancel</button></div>` : '') : ''}
+          ${row('Email to', k.email ? esc(k.email) : 'Set REPORT_EMAIL in Netlify', pill(k.resend && k.email, 'Ready', 'Not set up'))}
+          ${row('Sources', `SerpApi ${k.serpapi ? 'on' : 'off'} · Korail and express bus (data.go.kr) ${k.tago ? 'on' : 'off'} · Aviasales cached fares ${k.travelpayouts ? 'on' : 'off'}`, '')}
+        </div>
+        <div class="card"><div class="card-b stack-v" style="gap:12px">
+          <label class="field"><span>Admin token</span><div class="row" style="flex-wrap:nowrap"><input type="password" id="rep-token" value="" placeholder="${hasToken ? 'Saved in this browser' : 'REPORT_ADMIN_TOKEN from Netlify'}" autocomplete="off"><button class="btn" data-action="rep-token">${hasToken ? 'Replace' : 'Save'}</button>${hasToken ? '<button class="btn" data-action="rep-token-clear">Forget</button>' : ''}</div>
+            <small>Needed to change settings or run a report. ${k.admin ? '' : 'REPORT_ADMIN_TOKEN is not set on the server yet.'}</small></label>
+        </div></div>
+        <div class="card pref-rows">
+          ${row('Send monthly reports', 'Pause to stop the schedule without losing settings or history', `<label class="switch"><input type="checkbox" id="rep-enabled" ${c.enabled ? 'checked' : ''} aria-label="Send monthly reports"><span class="track"></span></label>`)}
+          ${row('Report day', 'Day of the month, Korea time', num('day', 1, 28, 'Report day'))}
+          ${row('First report', '', `<input type="month" id="rep-startMonth" value="${esc(c.startMonth)}" style="width:170px" aria-label="First report month">`)}
+          ${row('South Korea only through', 'Nearby countries join the month after', `<input type="month" id="rep-koreaOnlyThrough" value="${esc(c.koreaOnlyThrough)}" style="width:170px" aria-label="Korea only through">`)}
+          ${row('Nearby countries per month', 'Japan, Taiwan and Hong Kong destinations rotate', num('intlPerMonth', 0, 6, 'International destinations per month'))}
+          ${row('Nights per trip', 'Used for hostel totals and food', num('nights', 1, 5, 'Nights'))}
+          ${row('SerpApi searches per report', 'Upper limit. A typical month uses 7–15 (Korea) or 20–28 (with nearby countries).', num('serpBudget', 0, 120, 'Search limit'))}
+          ${row('Re-check a hostel price after', 'Days. Older cached prices are searched again.', num('hotelMaxAgeDays', 7, 180, 'Cache age'))}
+          ${row('Promising destinations to refresh', 'The cheapest few get a fresh hostel price when theirs is over 20 days old', num('promising', 0, 20, 'Promising'))}
+          <div class="pref-row"><div class="row"><button class="btn btn-primary" data-action="rep-save" ${hasToken ? '' : 'disabled'}>Save settings</button>
+            <button class="btn" data-action="rep-run" data-preview="1" ${hasToken && !running ? '' : 'disabled'}>Preview (no searches)</button>
+            <button class="btn" data-action="rep-run" ${hasToken && !running ? '' : 'disabled'}>Run and email now</button></div></div>
+        </div>
+        <div class="card pref-rows">${reports.length ? reports.map((r) => row(esc(monthLabel(r.month)) + (r.preview ? ' (preview)' : ''), `${r.destinations || ''}${r.destinations ? ' destinations · ' : ''}${r.generatedAt ? 'made ' + fdt(r.generatedAt) : ''}${r.serpUsed != null ? ' · ' + r.serpUsed + (r.serpUsed === 1 ? ' search' : ' searches') : ''}`,
+          `<a class="btn btn-sm" href="${REP_FN}?action=view&key=${esc(r.key || 'report-' + r.month)}" target="_blank" rel="noopener">Open ${icon('external')}</a>`)).join('') : '<div class="empty">No reports yet.</div>'}</div>
+      </div></section>`;
+  }
 
   function render(keepScroll) {
     const r = route();
@@ -1121,6 +1206,19 @@
         operator: r.operator, line: r.flightNumbers || r.title, passengers: q.adults || 1, cabin: kind === 'flight' ? (r.cabin || 'Economy') : null, baggage: r.baggage || null,
         legs: r.legs || null, roundTrip: kind === 'flight' && q.trip === 'round' ? q.ret : null, availability: r.provider === 'transitous' ? 'Scheduled' : 'Seats available' });
       if (meta && meta.insights && r.provider === 'serpapi-flights') { t.refHistory = meta.insights.history; t.insights = { level: meta.insights.level, range: meta.insights.range, lowest: meta.insights.lowest }; }
+      if (r.multi && r.multi.plan) {
+        const plan = r.multi.plan, chosen = r.multi.chosen || [];
+        const stops = [plan[0].from, ...plan.map((l) => l.to)];
+        Object.assign(t, {
+          multiCity: plan.map((l) => ({ from: l.from, to: l.to, date: l.date })),
+          name: stops.map((x) => placeName(x, 'flight')).join(' → '), short: stops.map((x) => (Places.airport(x) || {}).code || cityOf(x).slice(0, 3)).join(' → '),
+          destination: cityOf(plan[plan.length - 1].to), place: stops.map(cityOf).join(' → '), endDate: plan[plan.length - 1].date,
+          operator: [...new Set(chosen.map((c) => c.operator))].join(' + '),
+          legs: plan.map((l, i) => chosen[i]
+            ? { dep: chosen[i].dep, arr: chosen[i].arr, from: chosen[i].from, to: chosen[i].to, operator: chosen[i].operator, line: chosen[i].line }
+            : { date: l.date, from: l.from, to: l.to, pending: true }),
+        });
+      }
     } else if (kind === 'stay') {
       Object.assign(t, { images: r.images && r.images.length ? r.images : null, category: r.type, name: r.title, short: r.title.length > 22 ? r.title.slice(0, 20) + '…' : r.title, destination: r.location, place: r.location,
         checkIn: q.checkIn, checkOut: q.checkOut, room: r.room, rating: r.rating, reviews: r.reviews, availability: r.availability, scene: r.scene, passengers: q.guests || 1 });
@@ -1338,6 +1436,38 @@
         $('#ntfy-topic').value = 'tw-' + [...r].map((b) => 'abcdefghijkmnpqrstuvwxyz23456789'[b % 32]).join('');
         break;
       }
+      case 'rep-token': {
+        const v = $('#rep-token').value.trim();
+        if (!v) { toast('Paste the REPORT_ADMIN_TOKEN value first.'); break; }
+        localStorage.setItem(REP_TOKEN, v); render(true); toast('Admin token saved in this browser.');
+        break;
+      }
+      case 'rep-token-clear': localStorage.removeItem(REP_TOKEN); render(true); break;
+      case 'rep-save': {
+        const config = { enabled: $('#rep-enabled').checked };
+        for (const k of ['day', 'intlPerMonth', 'nights', 'serpBudget', 'hotelMaxAgeDays', 'promising']) config[k] = +$('#rep-' + k).value;
+        for (const k of ['startMonth', 'koreaOnlyThrough']) config[k] = $('#rep-' + k).value;
+        try { await repPost({ action: 'config', config }); toast('Report settings saved.'); await loadReport(); } catch (e) { toast(e.message); }
+        break;
+      }
+      case 'rep-run': {
+        const preview = !!d.preview;
+        if (!preview) {
+          openSheet('Run the report now', `<p>This researches every destination for ${esc(monthLabel(new Date().toISOString().slice(0, 7)))} and emails the result. It can use up to ${rep.config.serpBudget} SerpApi searches (usually fewer: cached hostel prices are reused).</p><p class="muted">The scheduled report still runs on its day unless this month already has one.</p>`,
+            '<button class="btn" data-close>Cancel</button><button class="btn btn-primary" data-action="rep-run-go">Run and email</button>');
+          break;
+        }
+        try { await repPost({ action: 'run', preview: true }); toast('Preview started. It uses saved prices and free sources only.'); await loadReport(); repPump(); } catch (e) { toast(e.message); }
+        break;
+      }
+      case 'rep-run-go':
+        closeSheet();
+        try { await repPost({ action: 'run', send: true }); toast('Report started.'); await loadReport(); repPump(); } catch (e) { toast(e.message); }
+        break;
+      case 'rep-continue': repPump(); break;
+      case 'rep-cancel':
+        try { await repPost({ action: 'cancel' }); toast('Report cancelled.'); await loadReport(); } catch (e) { toast(e.message); }
+        break;
       case 'save-ntfy': {
         const topic = $('#ntfy-topic').value.trim();
         if (topic && !/^[-_A-Za-z0-9]{1,64}$/.test(topic)) { toast('Topic names can use letters, numbers, - and _ (up to 64).'); break; }
@@ -1437,6 +1567,7 @@
   checkSagrada(false);
   schedule();
   Providers.status().then((st) => { provStatus = st; if (route() === 'preferences') render(true); });
+  loadReport();
   setTimeout(providerSweep, 4000);
   setInterval(providerSweep, 15 * 60 * 1000);
 }

@@ -22,7 +22,11 @@ async function runFunction(name, req, res) {
   if (!/^[a-z0-9-]+$/.test(name) || !fs.existsSync(file)) { res.writeHead(404); return res.end('No such function'); }
   try {
     const mod = await import(pathToFileURL(file).href);
-    const request = new Request(`http://localhost:${port}${req.url}`, { method: req.method });
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const body = ['GET', 'HEAD'].includes(req.method) ? undefined : Buffer.concat(chunks);
+    const headers = Object.fromEntries(Object.entries(req.headers).filter(([, v]) => typeof v === 'string'));
+    const request = new Request(`http://localhost:${port}${req.url}`, { method: req.method, headers, body });
     const out = await mod.default(request, {});
     res.writeHead(out.status, Object.fromEntries(out.headers));
     res.end(Buffer.from(await out.arrayBuffer()));
@@ -37,7 +41,8 @@ http.createServer((req, res) => {
   const fn = url.match(/^\/\.netlify\/functions\/([^/]+)$/);
   if (fn) return runFunction(fn[1], req, res);
   const file = path.normalize(path.join(root, url === '/' ? 'index.html' : url));
-  if (!file.startsWith(root) || path.basename(file).startsWith('.env')) { res.writeHead(403); return res.end(); }
+  // Never serve secrets or local data (.env, .data/ where local report storage lives, .git).
+  if (!file.startsWith(root) || /(^|[\\/])\.(env|data|git)/.test(path.relative(root, file))) { res.writeHead(403); return res.end(); }
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404); return res.end('Not found'); }
     res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
