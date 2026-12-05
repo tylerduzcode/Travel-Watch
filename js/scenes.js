@@ -70,14 +70,50 @@
       <g fill="#b88a5e"><rect x="180" y="96" width="40" height="60"/><path d="M174 100 Q200 60 226 100Z" fill="#7a5a3a"/></g>`, 'Illustration: park terrace with mosaic bench');
   }
 
+  function rail() {
+    return wrap(`
+      <rect width="400" height="260" fill="#dfe6df"/>
+      <path d="M0 150 Q120 120 220 140 T400 128 V260 H0Z" fill="#b9c9b3"/>
+      <path d="M0 176 Q130 150 240 166 T400 156 V260 H0Z" fill="#9db394"/>
+      <g stroke="#6f6a62" stroke-width="3"><line x1="0" y1="214" x2="400" y2="214"/><line x1="0" y1="226" x2="400" y2="226"/></g>
+      <g stroke="#8c857a" stroke-width="2">${Array.from({ length: 21 }, (_, i) => `<line x1="${i * 20}" y1="210" x2="${i * 20 - 6}" y2="230"/>`).join('')}</g>
+      <path d="M60 206 V160 Q60 146 76 146 H300 Q336 146 348 176 L356 206 Z" fill="#c8443a"/>
+      <path d="M60 176 H352" stroke="#f1e9de" stroke-width="5"/>
+      <g fill="#2f3a44">${[84, 132, 180, 228, 276].map((x) => `<rect x="${x}" y="154" width="36" height="16" rx="3"/>`).join('')}<path d="M316 154 H330 Q340 156 344 170 H316 Z"/></g>
+      <g fill="#2a2a2a">${[96, 132, 252, 288].map((x) => `<circle cx="${x}" cy="208" r="7"/>`).join('')}</g>`, 'Illustration: train in the countryside');
+  }
+
+  function coach() {
+    return wrap(`
+      <rect width="400" height="260" fill="#e6e1d8"/>
+      <rect y="196" width="400" height="64" fill="#8d8a84"/>
+      <g stroke="#f3efe6" stroke-width="4" stroke-dasharray="26 18"><line x1="0" y1="232" x2="400" y2="232"/></g>
+      <g fill="#c9c3b8"><rect x="20" y="70" width="60" height="126"/><rect x="300" y="50" width="80" height="146"/><rect x="250" y="96" width="44" height="100"/></g>
+      <rect x="70" y="112" width="250" height="88" rx="14" fill="#3f8a5a"/>
+      <rect x="70" y="170" width="250" height="10" fill="#2f6b45"/>
+      <g fill="#cfe6f0">${[86, 130, 174, 218, 262].map((x) => `<rect x="${x}" y="124" width="38" height="30" rx="4"/>`).join('')}<rect x="300" y="124" width="14" height="44" rx="3"/></g>
+      <g fill="#2a2a2a"><circle cx="118" cy="202" r="13"/><circle cx="276" cy="202" r="13"/></g>
+      <g fill="#9a9a9a"><circle cx="118" cy="202" r="5"/><circle cx="276" cy="202" r="5"/></g>`, 'Illustration: long-distance coach');
+  }
+
+  function forResult(r) {
+    if (r.cat === 'flight') return flight(String(r.operator || '').length);
+    if (r.cat === 'train') return rail();
+    if (r.cat === 'bus') return coach();
+    if (r.cat === 'stay') return r.scene === 'rooftop' || r.type === 'Apartment' ? rooftop() : courtyard();
+    return park();
+  }
+
   function forTracker(t) {
     if (t.id === 'sagrada') return basilica();
     if (t.id === 'park-guell') return park();
     if (t.kind === 'flight') return flight((t.short || '').length);
+    if (t.kind === 'train') return rail();
+    if (t.kind === 'bus') return coach();
     if (t.scene === 'rooftop') return rooftop();
     if (t.kind === 'tickets') return park();
     return courtyard();
   }
 
-  window.Scenes = { forTracker };
+  window.Scenes = { forTracker, forResult };
 })();

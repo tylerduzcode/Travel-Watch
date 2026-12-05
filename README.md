@@ -9,13 +9,27 @@ Sagrada Watcher feed, and openings are pushed to the same ntfy topic.
 
 ## Live data vs demo data
 
-- **Live:** Sagrada Família ticket availability, read from the public Sagrada Watcher feed.
-- **Demo:** every flight, stay and other ticket price is sample data, marked with a dashed **Demo** label.
-  New trackers you create also start with sample history, because TravelWatch can't read booking sites yet.
-  Hide demo items in **Settings → Data**.
+Every price carries a label: **Live** (a real provider, just now), **Cached** (a provider's stored price or a
+search from the last 30 minutes), **Manual** (you logged it), **Info only** (real place data, no price) or **Demo**
+(sample data from fictional operators). Demo results appear only when no real provider returns anything.
+
+Works with no keys at all:
+
+- **Trains and buses:** live timetables from [Transitous](https://transitous.org). Fares are on the operator's site,
+  so you can log the fare you see and TravelWatch tracks it from there.
+- **Attractions:** real places, photos and official websites from Wikipedia and Wikidata.
+- **Sagrada Família:** live ticket availability from the Sagrada Watcher feed.
+
+Add a free [SerpApi](https://serpapi.com/pricing) key for live Google Flights prices and Google Hotels prices,
+including **the photos Google shows for each hostel or hotel**. See [PROVIDERS.md](PROVIDERS.md) for every provider,
+what it costs, and how to add keys.
 
 ## Features
 
+- **Search:** flights (round trip or one way, flexible dates with a cheapest-days strip, Google price insights),
+  trains, buses, stays (hostel, hotel, dorm, private room, photo gallery) and attractions, with filters and sorting
+  by cheapest, fastest, earliest, latest, rating and total. **Track price** on any result sets a target, a maximum,
+  monitoring and notifications, and adds it to a trip.
 - **Dashboard:** overview cards, an interactive price chart (history, target, average, lowest, a tinted
   under-target zone, hover and arrow-key readout), and a table of trackers with inline switches.
 - **Tracker pages:** photo, dates, room or cabin, nightly price and total, target, lowest, deal status,
@@ -44,10 +58,14 @@ Then open http://localhost:5173. There are no dependencies to install.
 
 ## Deploy
 
-It's a static site. `netlify.toml` publishes the repository root with no build step.
+`netlify.toml` publishes the repository root with no build step and deploys the provider proxy in
+`netlify/functions`. Add API keys as environment variables in Netlify (see [PROVIDERS.md](PROVIDERS.md)).
+Locally, `node serve.js` runs the same function and reads keys from `.env`.
 
 ## Credits
 
 Availability data: Sagrada Watcher ([sagradawatcher.com](https://www.sagradawatcher.com/availability)), CC BY 4.0.
 It's independent and not affiliated with the Sagrada Família. TravelWatch never books or pays. Buy tickets on the
 [official site](https://sagradafamilia.org/en/tickets).
+
+Timetables: [Transitous](https://transitous.org/sources/) and its open data sources. Attraction text and photos: Wikipedia, Wikidata and Wikimedia Commons, under their licences.

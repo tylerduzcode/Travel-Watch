@@ -36,6 +36,12 @@
     pause: '<path d="M9 6v12M15 6v12"/>',
     phone: '<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/>',
     calendar: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>',
+    search: '<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>',
+    train: '<rect x="6" y="3.5" width="12" height="13" rx="3"/><path d="M6 10h12M9 20l1.5-3.5M15 20l-1.5-3.5"/><circle cx="9.5" cy="13.5" r=".6"/><circle cx="14.5" cy="13.5" r=".6"/>',
+    bus: '<rect x="4.5" y="4" width="15" height="13" rx="2.5"/><path d="M4.5 10.5h15M8 17v2.5M16 17v2.5"/><circle cx="8" cy="14" r=".6"/><circle cx="16" cy="14" r=".6"/>',
+    swap: '<path d="M7 4 3.5 7.5 7 11M3.5 7.5h13M17 13l3.5 3.5L17 20M20.5 16.5h-13"/>',
+    bag: '<rect x="5" y="7.5" width="14" height="12" rx="2"/><path d="M9 7.5V5h6v2.5M9 11v5M15 11v5"/>',
+    log: '<path d="M12 5v14M5 12h14"/><circle cx="12" cy="12" r="9"/>',
   };
   const icon = (n, cls = 'i') => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
@@ -49,6 +55,10 @@
   const fdt = (ts) => new Date(ts).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const daysUntil = (iso) => Math.round((noon(iso) - today()) / 864e5);
   const nightsOf = (t) => Math.max(1, Math.round((noon(t.checkOut) - noon(t.checkIn)) / 864e5));
+  const addDays = (iso, n) => { const d = noon(iso); d.setDate(d.getDate() + n); return isoDay(d); };
+  const TRANSPORT = ['flight', 'train', 'bus'];
+  const isTransport = (t) => TRANSPORT.includes(t.kind);
+  const timeOf = (local) => (local ? String(local).slice(11, 16) : '');
   function rel(ts) {
     const s = (Date.now() - new Date(ts).getTime()) / 1000;
     if (s < 60) return 'just now';
@@ -70,9 +80,9 @@
       staleWarned: false,
       prefs: {
         ntfyTopic: '', ntfyServer: 'https://ntfy.sh', browserPush: false,
-        types: { drop: true, target: true, availability: true, prediction: true, system: true },
+        types: { drop: true, target: true, deal: true, availability: true, prediction: true, system: true },
         quiet: { on: false, from: '22:00', to: '07:00' }, urgentBypass: true,
-        checkEvery: 5, showDemo: true,
+        checkEvery: 5, providerEvery: 6, showDemo: true,
       },
       ui: { chartId: 'bcn-msp', range: 90, show: { target: true, avg: true, low: true }, cat: 'all', savedOnly: false, sort: 'recent', alertFilter: 'all', tableFilter: 'all' },
     };
@@ -93,7 +103,7 @@
         merged.prefs.quiet = Object.assign(defaults().prefs.quiet, s.prefs && s.prefs.quiet);
         merged.ui = Object.assign(defaults().ui, s.ui);
         merged.ui.show = Object.assign(defaults().ui.show, s.ui && s.ui.show);
-        merged.trackers.forEach((t) => { if (t.history) t.history = rebase(t.history); });
+        merged.trackers.forEach((t) => { if (t.history && t.demo) t.history = rebase(t.history); }); // real observations keep their dates
         return merged;
       }
     } catch (e) { /* storage unavailable: run on defaults */ }
@@ -106,7 +116,7 @@
 
   const T = (id) => S.trackers.find((t) => t.id === id);
   const shown = () => S.trackers.filter((t) => S.prefs.showDemo || !t.demo);
-  const priced = (t) => t.kind !== 'tickets' && t.history && t.history.length > 1;
+  const priced = (t) => t.kind !== 'tickets' && t.history && t.history.length >= 1;
   const tripOf = (t) => S.trips.find((x) => x.id === t.trip);
 
   /* ---------- metrics ---------- */
@@ -122,13 +132,22 @@
     const lastChange = j >= 0 ? { delta: cur - p[j], days: p.length - 2 - j } : null;
     const qty = t.kind === 'stay' ? nightsOf(t) : t.passengers || 1;
     const trend14 = cur - p[Math.max(0, p.length - 15)];
+    const n = p.length;
+    // Share of recorded prices that were higher than today's: "cheaper than 80% of prices seen".
+    const pctile = n >= 5 ? Math.round((p.filter((x) => x > cur).length / (n - 1)) * 100) : null;
+    const first = p[0];
+    const wk = p[Math.max(0, n - 8)];
     let deal;
-    if (t.target && cur <= t.target) deal = { label: 'Below target', tone: 'good' };
-    else if (cur <= low * 1.03) deal = { label: 'Near 90-day low', tone: 'good' };
+    if (t.maxPrice && cur > t.maxPrice) deal = { label: 'Over your max', tone: 'bad' };
+    else if (t.target && cur <= t.target) deal = { label: 'Below target', tone: 'good' };
+    else if (n < 5) deal = { label: n === 1 ? 'First price recorded' : 'Building history', tone: 'neutral' };
+    else if (cur <= low * 1.03) deal = { label: `Near ${t.demo ? '90-day' : 'recorded'} low`, tone: 'good' };
+    else if (cur < avg * 0.85) deal = { label: 'Well below average', tone: 'good' };
     else if (cur < avg) deal = { label: 'Below average', tone: 'neutral' };
     else if (cur > avg * 1.08) deal = { label: 'Expensive', tone: 'bad' };
     else deal = { label: 'Above average', tone: 'warn' };
-    return { cur, low, lowAt, high, avg, lastChange, qty, total: cur * qty, trend14, deal,
+    return { cur, low, lowAt, high, avg, lastChange, qty, total: cur * qty, trend14, deal, n, pctile,
+      pctFirst: first ? (cur - first) / first : 0, pct7: wk ? (cur - wk) / wk : 0,
       savings: Math.max(0, avg - cur) * qty, vsTarget: t.target ? cur - t.target : null, pctVsAvg: (cur - avg) / avg };
   }
 
@@ -156,7 +175,7 @@
       return { text: `Sold out · ${plural(i.rows.length, 'date')} watched`, tone: 'bad' };
     }
     const a = t.availability || 'Unknown';
-    return { text: a, tone: /sold out/i.test(a) ? 'bad' : /limited|few|left/i.test(a) ? 'warn' : 'good' };
+    return { text: a, tone: /sold out|no longer|not in/i.test(a) ? 'bad' : /limited|few|left/i.test(a) ? 'warn' : /watching|unknown/i.test(a) ? 'neutral' : 'good' };
   }
 
   function predict(t) {
@@ -164,7 +183,9 @@
     if (!m) return null;
     const days = daysUntil(t.date || t.checkIn);
     if (t.target && m.cur <= t.target)
-      return { rec: 'Book now', tone: 'good', conf: 0.8, why: `${money(m.cur)} is ${money(t.target - m.cur)} under your target${m.cur <= m.low * 1.02 ? ' and the lowest price in 90 days' : ''}. Prices this low rarely last.` };
+      return { rec: 'Book now', tone: 'good', conf: 0.8, why: `${money(m.cur)} is ${money(t.target - m.cur)} under your target${m.cur <= m.low * 1.02 && m.n >= 5 ? ` and the lowest price ${t.demo ? 'in 90 days' : 'recorded'}` : ''}. Prices this low rarely last.` };
+    if (m.n < 5)
+      return { rec: 'Keep watching', tone: 'neutral', conf: 0.3, why: `Only ${plural(m.n, 'price')} recorded so far. A buy-or-wait estimate needs about a week of checks.` };
     if (days <= 21)
       return { rec: 'Book soon', tone: 'warn', conf: 0.7, why: `${plural(days, 'day')} to go. Prices like this usually rise in the last three weeks, and it is ${money(m.cur - m.low)} above its 90-day low.` };
     if (m.trend14 < 0)
@@ -173,10 +194,19 @@
   }
 
   /* ---------- small renderers ---------- */
-  const srcPill = (t) => (t.demo ? '<span class="pill demo" title="Sample data, not a real monitored price">Demo</span>'
-    : `<span class="pill live ${L.source === 'live' ? 'pulse' : ''}"><i></i>${L.source === 'snapshot' ? 'Snapshot' : 'Live'}</span>`);
+  // Demo = sample data · Live = recorded from a provider · Cached = provider cache · Manual = prices you logged.
+  function srcPill(t) {
+    if (t.demo) return '<span class="pill demo" title="Sample data, not a real monitored price">Demo</span>';
+    if (t.id === 'sagrada') return `<span class="pill live ${L.source === 'live' ? 'pulse' : ''}"><i></i>${L.source === 'snapshot' ? 'Snapshot' : 'Live'}</span>`;
+    const p = t.src && Providers.byId(t.src.provider);
+    if (t.priceSource === 'manual' || !p) return `<span class="pill neutral" title="Prices you logged yourself${p ? '; schedule from ' + esc(p.name) : ''}">Manual</span>`;
+    if (p.mode === 'cached') return '<span class="pill neutral" title="Cached provider prices">Cached</span>';
+    if (p.id === 'wikipedia') return '<span class="pill neutral" title="Details and photo from Wikipedia. There is no live ticket feed for this attraction.">Info only</span>';
+    return `<span class="pill live" title="Prices recorded from ${esc(p.name)}"><i></i>Live</span>`;
+  }
   const tonePill = (label, tone) => `<span class="pill ${tone === 'neutral' ? 'neutral' : tone}">${esc(label)}</span>`;
-  const thumb = (t) => `<span class="thumb">${Scenes.forTracker(t)}</span>`;
+  const art = (t) => (t.image ? `<img src="${esc(t.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : Scenes.forTracker(t));
+  const thumb = (t) => `<span class="thumb">${art(t)}</span>`;
   const sw = (id, field, on, label) => `<label class="switch" title="${field === 'monitoring' ? 'Monitoring' : 'Notifications'}"><input type="checkbox" data-toggle="${field}" data-id="${esc(id)}" ${on ? 'checked' : ''} aria-label="${esc(label)}"><span class="track"></span></label>`;
   const changeText = (m) => {
     if (!m || !m.lastChange) return '<span class="muted">No change</span>';
@@ -185,19 +215,21 @@
     return `<span class="${d < 0 ? 'good' : 'bad'} nowrap">${d < 0 ? '−' : '+'}${money(Math.abs(d))}</span> <span class="muted nowrap">${when}</span>`;
   };
   const priceUnit = (t) => (t.kind === 'stay' ? ' <span class="muted">/ night</span>' : '');
+  const KIND_ICON = { flight: 'plane', train: 'train', bus: 'bus', stay: 'bed', tickets: 'ticket' };
+  const durText = (m) => (m == null ? '' : m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ' ' + (m % 60) + ' min' : ''}` : `${m} min`);
   const whenText = (t) => {
     if (t.kind === 'stay') return `${fd(t.checkIn)} – ${fd(t.checkOut)} · ${plural(nightsOf(t), 'night')}`;
-    if (t.kind === 'flight') return `${fdw(t.date)} · ${plural(t.passengers || 1, 'traveller')}`;
-    return (t.dates || []).map((d) => fd(d)).join(', ');
+    if (isTransport(t)) return `${fdw(t.date)}${t.depTime ? ' · ' + t.depTime : ''} · ${plural(t.passengers || 1, 'traveller')}`;
+    return (t.dates || []).map((d) => fd(d)).join(', ') + (t.times && t.times.length ? ' · ' + t.times.join(', ') : '');
   };
 
   /* ---------- nav ---------- */
   const NAV = [
-    ['dashboard', 'Dashboard', 'home'], ['trackers', 'My Trackers', 'radar'], ['deals', 'Deals', 'tag'],
+    ['dashboard', 'Dashboard', 'home'], ['search', 'Search', 'search'], ['trackers', 'My Trackers', 'radar'], ['deals', 'Deals', 'tag'],
     ['tickets', 'Ticket Availability', 'ticket'], ['trips', 'My Trips', 'map'], ['budget', 'Budget', 'wallet'],
     ['alerts', 'Notifications', 'bell'], ['preferences', 'Settings', 'gear'],
   ];
-  const TABS = [['dashboard', 'Home', 'home'], ['trackers', 'Trackers', 'radar'], ['tickets', 'Tickets', 'ticket'], ['alerts', 'Alerts', 'bell']];
+  const TABS = [['dashboard', 'Home', 'home'], ['search', 'Search', 'search'], ['trackers', 'Trackers', 'radar'], ['alerts', 'Alerts', 'bell']];
   const unread = () => S.notifications.filter((n) => !n.read).length;
   const dealCount = () => shown().filter((t) => { const m = metrics(t); return m && t.target && m.cur <= t.target; }).length;
 
@@ -205,7 +237,7 @@
     const section = route.startsWith('tracker-') ? 'trackers' : route;
     const counts = { trackers: shown().length, deals: dealCount(), alerts: unread() };
     $('#side-nav').innerHTML = NAV.map(([id, label, ic], i) =>
-      (i === 6 ? '<div class="side-sep"></div>' : '') +
+      (id === 'alerts' ? '<div class="side-sep"></div>' : '') +
       `<a href="#${id}" ${section === id ? 'aria-current="page"' : ''}>${icon(ic)}${label}${counts[id] ? `<span class="count ${id !== 'trackers' ? 'hot' : ''}">${counts[id]}</span>` : ''}</a>`).join('');
     const inTabs = TABS.some(([id]) => id === section);
     $('#tabbar').innerHTML = TABS.map(([id, label, ic]) =>
@@ -246,7 +278,10 @@
     }).join('')}</div>`;
 
     const analytics = chartT ? analyticsCard(chartT, pricedList) : '';
-    return `${noticeBar()}${quick}${stats}${analytics}${trackersTable(list)}`;
+    const launch = `<section class="card launch"><div class="launch-txt"><b>Find something new to watch</b><span class="muted">Compare flights, trains, buses, stays and attractions, then track the ones you like.</span></div>
+      <div class="launch-btns">${[['flight', 'Flights', 'plane'], ['train', 'Trains', 'train'], ['bus', 'Buses', 'bus'], ['stay', 'Stays', 'bed'], ['attraction', 'Attractions', 'ticket']].map(([k, l, ic]) =>
+        `<a class="btn btn-sm" href="#search" data-action="go-search" data-cat="${k}">${icon(ic)}${l}</a>`).join('')}</div></section>`;
+    return `${noticeBar()}${quick}${stats}${launch}${analytics}${trackersTable(list)}`;
   }
 
   function noticeBar() {
@@ -277,19 +312,23 @@
             <span class="muted">Current ${t.kind === 'stay' ? 'nightly price' : 'fare'}</span>
             <span class="big ${m.cur <= t.target ? 'good' : ''}">${money(m.cur)}</span>
             <div class="row">${tonePill(m.deal.label, m.deal.tone)}<span class="muted" style="font-size:13px">${m.vsTarget <= 0 ? money(-m.vsTarget) + ' under target' : money(m.vsTarget) + ' over target'}</span></div>
+            ${m.pctile != null ? `<span class="muted" style="font-size:12.5px">Cheaper than ${m.pctile}% of ${plural(m.n - 1, 'other recorded price')}</span>` : ''}
             <div class="row" style="margin-top:6px"><b>${p.rec}</b><span class="muted" style="font-size:12.5px">estimate</span></div>
           </div>
           <dl class="kv">
             <dt>Target</dt><dd class="good">${money(t.target)}</dd>
-            <dt>Lowest (90 days)</dt><dd>${money(m.low)} <span class="muted">${fd(m.lowAt)}</span></dd>
+            <dt>Lowest ${t.demo ? '(90 days)' : 'recorded'}</dt><dd>${money(m.low)} <span class="muted">${fd(m.lowAt)}</span></dd>
             <dt>Average</dt><dd>${money(m.avg)}</dd>
             <dt>Highest</dt><dd>${money(m.high)}</dd>
-            <dt>Last 14 days</dt><dd class="${m.trend14 < 0 ? 'good' : m.trend14 > 0 ? 'bad' : ''}">${m.trend14 < 0 ? '−' : m.trend14 > 0 ? '+' : ''}${money(Math.abs(m.trend14))}</dd>
+            <dt>Last 7 days</dt><dd class="${m.pct7 < 0 ? 'good' : m.pct7 > 0 ? 'bad' : ''}">${pct(m.pct7)}</dd>
+            <dt>Since tracking began</dt><dd class="${m.pctFirst < 0 ? 'good' : m.pctFirst > 0 ? 'bad' : ''}">${pct(m.pctFirst)}</dd>
             <dt>Total (${t.kind === 'stay' ? plural(m.qty, 'night') : plural(m.qty, 'traveller')})</dt><dd>${money(m.total)}</dd>
           </dl>
         </div>
       </section>`;
   }
+
+  const pct = (x) => (Math.abs(x) < 0.005 ? '0%' : (x < 0 ? '−' : '+') + Math.round(Math.abs(x) * 100) + '%');
 
   function chartTools() {
     const sh = S.ui.show;
@@ -335,7 +374,7 @@
     const u = S.ui;
     const q = query.trim().toLowerCase();
     let list = shown().filter((t) =>
-      (u.cat === 'all' || (u.cat === 'flight' ? t.kind === 'flight' : u.cat === 'stay' ? t.kind === 'stay' : t.kind === 'tickets')) &&
+      (u.cat === 'all' || t.kind === u.cat) &&
       (!u.savedOnly || t.saved) &&
       (!q || [t.name, t.destination, t.place, t.category].join(' ').toLowerCase().includes(q)));
     const sorters = {
@@ -347,15 +386,17 @@
     list = list.sort(sorters[u.sort] || sorters.recent);
     return `
       <div class="toolbar">
-        <div class="chips" role="group" aria-label="Category">${[['all', 'All'], ['flight', 'Flights'], ['stay', 'Stays'], ['tickets', 'Tickets']].map(([k, l]) =>
-          `<button class="chip" data-action="cat" data-cat="${k}" aria-pressed="${u.cat === k}">${l}</button>`).join('')}</div>
+        <div class="chips" role="group" aria-label="Category">${[['all', 'All'], ['flight', 'Flights'], ['train', 'Trains'], ['bus', 'Buses'], ['stay', 'Stays'], ['tickets', 'Tickets']].map(([k, l]) => {
+          const n = k === 'all' ? shown().length : shown().filter((t) => t.kind === k).length;
+          return `<button class="chip" data-action="cat" data-cat="${k}" aria-pressed="${u.cat === k}">${l}${n ? ` <span class="chip-n">${n}</span>` : ''}</button>`;
+        }).join('')}</div>
         <label class="switch">${'<input type="checkbox" data-ui="savedOnly" ' + (u.savedOnly ? 'checked' : '') + '>'}<span class="track"></span><span class="lbl">Saved only</span></label>
         <select data-ui="sort" style="width:auto" aria-label="Sort">${[['recent', 'Recently added'], ['drop', 'Biggest drop vs. average'], ['price', 'Total price, low to high'], ['target', 'Closest to target']].map(([k, l]) =>
           `<option value="${k}" ${u.sort === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
         ${q ? `<span class="muted">Matching “${esc(query)}”</span><button class="btn btn-sm" data-action="clear-search">Clear</button>` : ''}
       </div>
-      ${list.length ? `<div class="cards">${list.map(trackerCard).join('')}</div><p class="cover-note">Cover images are illustrations.</p>`
-        : `<div class="card empty">No trackers match. <button class="btn btn-sm" data-action="reset-filters">Clear filters</button></div>`}`;
+      ${list.length ? `<div class="cards">${list.map(trackerCard).join('')}</div><p class="cover-note">Photos come from the provider or Wikimedia Commons; other covers are illustrations.</p>`
+        : `<div class="card empty">No trackers match. <button class="btn btn-sm" data-action="reset-filters">Clear filters</button> <a class="btn btn-sm btn-primary" href="#search">Search to add one</a></div>`}`;
   }
 
   function trackerCard(t) {
@@ -364,17 +405,20 @@
     let price;
     if (m && t.kind === 'stay') price = `<b>${money(m.cur)}</b><span class="muted">night</span><span class="muted">·</span><span>${money(m.total)} total</span>`;
     else if (m) price = `<b>${money(m.cur)}</b><span class="muted">${t.passengers > 1 ? `per traveller · ${money(m.total)} total` : 'per traveller'}</span>`;
+    else if (isTransport(t)) price = `<span class="muted">No fare logged yet</span>`;
+    else if (t.price) price = `<b>${money(t.price)}</b><span class="muted">from, per person</span><span class="muted">·</span><span class="${a.tone === 'good' ? 'good' : a.tone === 'bad' ? 'bad' : ''}">${esc(a.text)}</span>`;
     else price = `<b class="${a.tone === 'good' ? 'good' : ''}">${esc(a.text)}</b>`;
+    const sub = isTransport(t) && !t.operator ? esc(t.place) : isTransport(t) ? `${esc(t.operator)}${t.durMin ? ' · ' + durText(t.durMin) : ''}${t.transfers != null ? ' · ' + (t.transfers ? plural(t.transfers, t.kind === 'flight' ? 'stop' : 'transfer') : t.kind === 'flight' ? 'nonstop' : 'direct') : ''}` : esc(t.destination);
     return `<article class="tcard" data-href="#tracker-${esc(t.id)}">
-      <div class="cover">${Scenes.forTracker(t)}
+      <div class="cover ${t.image ? 'has-img' : ''}">${art(t)}<span class="kind-tag">${icon(KIND_ICON[t.kind] || 'radar')}${esc(t.category)}</span>
         <div class="tl">${srcPill(t)}${m && m.cur <= t.target ? '<span class="pill good">Below target</span>' : ''}</div>
         <button class="save-btn" data-action="save" data-id="${esc(t.id)}" aria-pressed="${!!t.saved}" aria-label="${t.saved ? 'Remove from saved' : 'Save'}">${icon('heart')}</button>
         ${!t.monitoring ? `<span class="pill neutral paused-tag">${icon('pause')}Monitoring paused</span>` : !t.notify ? `<span class="pill neutral paused-tag">${icon('bellOff')}Alerts off</span>` : ''}
       </div>
       <div class="t-title"><b>${esc(t.name)}</b>${rating}</div>
-      <div class="t-meta">${esc(t.destination)}<br>${esc(whenText(t))}${t.room ? ' · ' + esc(t.room) : ''}</div>
+      <div class="t-meta">${sub}<br>${esc(whenText(t))}${t.room ? ' · ' + esc(t.room) : ''}</div>
       <div class="t-price">${price}</div>
-      <div class="row">${m ? tonePill(m.deal.label, m.deal.tone) + `<span class="muted" style="font-size:12.5px">Target ${money(t.target)}</span>` : tonePill(a.tone === 'good' ? 'Available' : a.tone === 'bad' ? 'Watching' : 'Limited', a.tone)}</div>
+      <div class="row">${m ? tonePill(m.deal.label, m.deal.tone) + (t.target ? `<span class="muted" style="font-size:12.5px">Target ${money(t.target)}</span>` : '') : tonePill(a.tone === 'good' ? 'Available' : a.tone === 'bad' ? 'Watching' : a.tone === 'warn' ? 'Limited' : a.text.split(' · ')[0], a.tone)}</div>
     </article>`;
   }
 
@@ -485,22 +529,31 @@
     if (!t) return `<a class="back" href="#trackers">${icon('back')}My trackers</a><div class="card empty">This tracker no longer exists.</div>`;
     const m = metrics(t), a = availability(t);
     const trip = tripOf(t);
+    const prov = t.src && Providers.byId(t.src.provider);
+    const checkable = !t.demo && prov && prov.search && prov.id !== 'demo' && prov.id !== 'wikipedia';
+    const canLog = !t.demo && t.kind !== 'tickets';
     const header = `<a class="back" href="#trackers">${icon('back')}My trackers</a>
       <div class="detail-h"><div><div class="row">${srcPill(t)}<span class="muted">${esc(t.category)}${trip ? ' · ' + esc(trip.name) : ''}</span></div>
         <h2 style="margin-top:6px">${esc(t.name)}</h2><p class="sub">${esc(t.place || t.destination)}</p></div>
         <div class="actions">${t.demo && priced(t) ? `<button class="btn" data-action="simulate" data-id="${esc(t.id)}" ${t.monitoring ? '' : 'disabled title="Monitoring is paused"'}>${icon('refresh')}Simulate price check</button>` : ''}
+        ${checkable ? `<button class="btn" data-action="check-tracker" data-id="${esc(t.id)}" ${t.src.checking ? 'disabled' : ''}>${icon('refresh')}${t.src.checking ? 'Checking…' : 'Check now'}</button>` : ''}
+        ${canLog ? `<button class="btn" data-action="log-price" data-id="${esc(t.id)}">${icon('log')}Log a price</button>` : ''}
+        ${t.src && t.src.bookUrl ? `<a class="btn" href="${esc(t.src.bookUrl)}" target="_blank" rel="noopener">${esc(t.src.bookLabel || 'Book')} ${icon('external')}</a>` : t.link ? `<a class="btn" href="${esc(t.link)}" target="_blank" rel="noopener">Listing ${icon('external')}</a>` : ''}
         <button class="btn" data-action="edit" data-id="${esc(t.id)}">${icon('edit')}Edit</button>
         <button class="btn btn-danger" data-action="delete" data-id="${esc(t.id)}">${icon('trash')}Delete</button></div></div>
       <section class="card controls" aria-label="Tracker controls">
         <div class="control">${sw(t.id, 'monitoring', t.monitoring, 'Monitoring')}<div class="txt"><b>Monitoring ${t.monitoring ? 'on' : 'paused'}</b>
-          <span>${t.monitoring ? 'Prices and availability are checked and recorded.' : 'No new checks. History is kept, and nothing new is recorded.'}</span></div></div>
+          <span>${t.monitoring ? monitorText(t) : 'No new checks. History is kept, and nothing new is recorded.'}</span></div></div>
         <div class="control">${sw(t.id, 'notify', t.notify, 'Notifications')}<div class="txt"><b>Notifications ${t.notify ? 'on' : 'off'}</b>
           <span>${t.notify ? 'Push alerts through ntfy and this browser.' : t.monitoring ? 'Still monitoring. Changes are logged in Notifications without a push.' : 'No push alerts.'}</span></div></div>
       </section>`;
+    const gal = t.images && t.images.length > 1 ? `<div class="ph-strip" role="group" aria-label="Property photos">${t.images.map((u, i) => `<button data-action="hero-photo" data-id="${esc(t.id)}" data-i="${i}" aria-pressed="${(t.image || t.images[0]) === u}" aria-label="Photo ${i + 1}"><img src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer"></button>`).join('')}</div>` : '';
+    const photo = `<div class="photo-col"><div class="photo">${art(t)}${t.image ? (t.imageCredit && t.imageCredit.url ? `<a class="pill neutral" href="${esc(t.imageCredit.url)}" target="_blank" rel="noopener">${esc(t.imageCredit.label || 'Photo')}</a>` : '') : '<span class="pill neutral">Illustration</span>'}</div>${gal}</div>`;
+    const sourceCard = sourceInfo(t, prov);
 
     if (t.id === 'sagrada') {
       const sg = sagradaInfo();
-      return header + `<div class="hero"><div class="photo">${Scenes.forTracker(t)}<span class="pill neutral">Illustration</span></div>
+      return header + `<div class="hero">${photo}
         <div class="card facts">
           <div class="fact"><span>Destination</span><b>${esc(t.destination)}</b></div>
           <div class="fact"><span>Dates watched</span><b>${t.dates.length ? t.dates.map((d) => fd(d)).join(', ') : 'None'}</b></div>
@@ -513,40 +566,86 @@
         </div></div>${sagradaPanel(t)}`;
     }
 
+    if (t.kind === 'tickets') {
+      const facts = [['Destination', esc(t.destination)], ['Visit dates', t.dates && t.dates.length ? t.dates.map((d) => fdw(d)).join('<br>') : 'None'],
+        ['Admission times watched', t.times && t.times.length ? esc(t.times.join(', ')) : 'Any time'], ['Status', `<span class="${a.tone === 'good' ? 'good' : a.tone === 'bad' ? 'bad' : a.tone === 'warn' ? 'warn' : ''}">${esc(a.text)}</span>`],
+        ['Ticket price', t.price ? `${money(t.price)} <span class="muted">from, per person</span>` : '<span class="muted">On the official site</span>'], ['Days until visit', t.dates && t.dates[0] ? String(daysUntil(t.dates[0])) : '—'],
+        ['Official website', t.officialUrl ? `<a class="link" href="${esc(t.officialUrl)}" target="_blank" rel="noopener">${esc(t.officialUrl.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}</a>` : '—'], ['About', t.desc ? esc(t.desc) : esc(t.place || '—')]];
+      return header + `<div class="hero">${photo}<div class="card facts">${facts.map(([k, v]) => `<div class="fact"><span>${k}</span><b>${v}</b></div>`).join('')}</div></div>${sourceCard}`;
+    }
+
     if (!m) {
-      return header + `<div class="hero"><div class="photo">${Scenes.forTracker(t)}<span class="pill neutral">Illustration</span></div>
-        <div class="card facts"><div class="fact"><span>Destination</span><b>${esc(t.destination)}</b></div><div class="fact"><span>Dates</span><b>${esc(whenText(t))}</b></div>
-        <div class="fact"><span>Availability</span><b>${esc(a.text)}</b></div><div class="fact"><span>Entry</span><b>${esc(t.place)}</b></div></div></div>`;
+      const facts = isTransport(t) ? [['Route', esc(t.place)], ['Departure', `${fdw(t.date)}${t.depTime ? ' · ' + t.depTime + '–' + t.arrTime : ''}`], [t.kind === 'flight' ? 'Airline' : 'Operator', esc(t.operator || '—')],
+          ['Journey time', `${durText(t.durMin) || '—'}${t.transfers != null ? ' · ' + (t.transfers ? plural(t.transfers, 'transfer') : 'direct') : ''}`], ['Timetable', `<span class="${a.tone === 'bad' ? 'bad' : 'good'}">${esc(a.text)}</span>`], ['Fare', '<span class="muted">Not logged yet</span>']]
+        : [['Destination', esc(t.destination)], ['Dates', esc(whenText(t))], ['Availability', esc(a.text)], ['Price', '<span class="muted">Not logged yet</span>']];
+      return header + `<div class="hero">${photo}<div class="card facts">${facts.map(([k, v]) => `<div class="fact"><span>${k}</span><b>${v}</b></div>`).join('')}</div></div>
+        <section class="card card-b empty-cta"><b>No fare recorded yet</b><p class="muted">${prov && prov.id === 'transitous' ? 'Transitous publishes timetables, not fares. Open the operator’s site, then log the price you see. Each entry becomes a point on this tracker’s price history.' : 'Log the price you see to start a price history.'}</p>
+          <div class="row">${t.src && t.src.bookUrl ? `<a class="btn" href="${esc(t.src.bookUrl)}" target="_blank" rel="noopener">${esc(t.src.bookLabel || 'Operator site')} ${icon('external')}</a>` : ''}<button class="btn btn-primary" data-action="log-price" data-id="${esc(t.id)}">${icon('log')}Log a price</button></div></section>${legsCard(t)}${sourceCard}`;
     }
 
     const p = predict(t);
+    const lowLabel = t.demo ? 'Lowest (90 days)' : 'Lowest recorded';
     const facts = t.kind === 'stay' ? [
       ['Destination', esc(t.destination)], ['Check-in → check-out', `${fd(t.checkIn)} → ${fd(t.checkOut)} <span class="muted">(${plural(nightsOf(t), 'night')})</span>`],
-      ['Room type', esc(t.room)], ['Current nightly price', `<b class="xl ${m.cur <= t.target ? 'good' : ''}">${money(m.cur)}</b>`],
+      ['Room type', esc(t.room || 'See listing')], ['Current nightly price', `<b class="xl ${m.cur <= t.target ? 'good' : ''}">${money(m.cur)}</b>`],
       ['Total accommodation cost', money(m.total)], ['Target price', `<span class="good">${money(t.target)}</span> / night`],
-      ['Lowest recorded', `${money(m.low)} <span class="muted">${fd(m.lowAt)}</span>`], ['Deal status', tonePill(m.deal.label, m.deal.tone)],
-      ['Availability', `<span class="${a.tone === 'warn' ? 'warn' : a.tone === 'bad' ? 'bad' : 'good'}">${esc(a.text)}</span>`], ['Guest rating', t.rating ? `★ ${t.rating} <span class="muted">(${t.reviews.toLocaleString()})</span>` : '—'],
+      [lowLabel, `${money(m.low)} <span class="muted">${fd(m.lowAt)}</span>`], ['Highest recorded', money(m.high)],
+      ['Deal status', tonePill(m.deal.label, m.deal.tone)], ['Maximum you would pay', t.maxPrice ? money(t.maxPrice) + ' / night' : '—'],
+      ['Availability', `<span class="${a.tone === 'warn' ? 'warn' : a.tone === 'bad' ? 'bad' : 'good'}">${esc(a.text)}</span>`], ['Guest rating', t.rating ? `★ ${t.rating} <span class="muted">(${Number(t.reviews || 0).toLocaleString()})</span>` : '—'],
     ] : [
-      ['Route', esc(t.place)], ['Departure', fdw(t.date)],
-      ['Cabin', `${esc(t.cabin || 'Economy')} · ${plural(t.passengers || 1, 'traveller')}`], ['Current fare', `<b class="xl ${m.cur <= t.target ? 'good' : ''}">${money(m.cur)}</b>`],
-      ['Total for all travellers', money(m.total)], ['Target price', `<span class="good">${money(t.target)}</span>`],
-      ['Lowest recorded', `${money(m.low)} <span class="muted">${fd(m.lowAt)}</span>`], ['Deal status', tonePill(m.deal.label, m.deal.tone)],
-      ['Availability', esc(a.text)], ['Days to departure', String(daysUntil(t.date))],
+      ['Route', esc(t.place)], ['Departure', `${fdw(t.date)}${t.depTime ? ' · ' + t.depTime + (t.arrTime ? '–' + t.arrTime : '') : ''}${t.roundTrip ? `<br><span class="muted">Return ${fd(t.roundTrip)}</span>` : ''}`],
+      [t.kind === 'flight' ? 'Airline · cabin' : 'Operator', `${esc(t.operator || t.carrier || '—')}${t.kind === 'flight' ? ' · ' + esc(t.cabin || 'Economy') : ''}`], ['Current fare', `<b class="xl ${m.cur <= t.target ? 'good' : ''}">${money(m.cur)}</b> <span class="muted">per traveller${t.roundTrip ? ', round trip' : ''}</span>`],
+      [`Total for ${plural(t.passengers || 1, 'traveller')}`, money(m.total)], ['Target price', `<span class="good">${money(t.target)}</span>`],
+      [lowLabel, `${money(m.low)} <span class="muted">${fd(m.lowAt)}</span>`], ['Highest recorded', money(m.high)],
+      ['Deal status', tonePill(m.deal.label, m.deal.tone)], ['Maximum you would pay', t.maxPrice ? money(t.maxPrice) : '—'],
+      ['Journey', `${t.durMin ? durText(t.durMin) : '—'}${t.transfers != null ? ' · ' + (t.transfers ? plural(t.transfers, t.kind === 'flight' ? 'stop' : 'transfer') : t.kind === 'flight' ? 'nonstop' : 'direct') : ''}${t.baggage ? `<br><span class="muted">${esc(t.baggage)}</span>` : ''}`], ['Days to departure', String(daysUntil(t.date))],
     ];
+    const histNote = t.demo ? 'Demo history' : `${plural(m.n, 'price')} recorded by TravelWatch${m.n === 1 ? '. A point is added each time it checks or you log a price' : ''}`;
+    const ref = t.refHistory && t.refHistory.length > 2 ? `<section class="card"><div class="card-h"><h2>Route price history</h2><span class="sub">Lowest fare Google Flights saw for this route and date, by day (historical observations)</span>${t.insights ? tonePill(`Prices are ${t.insights.level}`, t.insights.level === 'low' ? 'good' : t.insights.level === 'high' ? 'bad' : 'neutral') : ''}</div>
+        <div class="fig" data-refchart="${esc(t.id)}"></div>${t.insights && t.insights.range ? `<p class="chart-foot">Usually ${money(t.insights.range[0])}–${money(t.insights.range[1])} when you tracked it.</p>` : ''}</section>` : '';
     return header + `
-      <div class="hero"><div class="photo">${Scenes.forTracker(t)}<span class="pill neutral">Illustration</span></div>
+      <div class="hero">${photo}
         <div class="card facts">${facts.map(([k, v]) => `<div class="fact"><span>${k}</span><b>${v}</b></div>`).join('')}</div></div>
-      <section class="card"><div class="card-h"><h2>Price history</h2><span class="sub">${t.kind === 'stay' ? 'Nightly price' : 'Fare per traveller'} · ${m.cur <= t.target ? `<span class="good">${money(t.target - m.cur)} under your target</span>` : `${money(m.cur - t.target)} over your target`}</span></div>
+      <section class="card"><div class="card-h"><h2>Price history</h2><span class="sub">${t.kind === 'stay' ? 'Nightly price' : 'Fare per traveller'} · ${m.cur <= t.target ? `<span class="good">${money(t.target - m.cur)} under your target</span>` : `${money(m.cur - t.target)} over your target`}${m.pctile != null ? ` · cheaper than ${m.pctile}% of recorded prices` : ''}</span><span class="muted spacer" style="font-size:12.5px">${histNote}</span></div>
         ${chartTools()}<div class="fig" data-chart="${esc(t.id)}"></div></section>
+      ${ref}
       <div class="two-col">
-        <section class="card"><div class="card-h"><h2>Flexible dates</h2><span class="sub">Estimated ${t.kind === 'stay' ? 'nightly price by check-in date' : 'fare by departure date'}</span><span class="pill demo">Demo</span></div>
-          <div class="card-b">${flexCalendar(t, m)}<p class="muted" style="font-size:12.5px;margin-top:10px">Pick a date to start a tracker for it.</p></div></section>
+        ${t.demo && (t.kind === 'flight' || t.kind === 'stay') ? `<section class="card"><div class="card-h"><h2>Flexible dates</h2><span class="sub">Estimated ${t.kind === 'stay' ? 'nightly price by check-in date' : 'fare by departure date'}</span><span class="pill demo">Demo</span></div>
+          <div class="card-b">${flexCalendar(t, m)}<p class="muted" style="font-size:12.5px;margin-top:10px">Pick a date to start a tracker for it.</p></div></section>` : sourceCard ? sourceCard.replace('<section class="card src-card">', '<section class="card src-card in-col">') : ''}
         <section class="card"><div class="card-h"><h2>Buy or wait</h2><span class="sub">Estimate, not a guarantee</span></div>
           <div class="card-b predict"><div class="row"><span class="rec">${p.rec}</span>${tonePill(m.deal.label, m.deal.tone)}</div><p class="why">${esc(p.why)}</p>
             <div class="row"><span class="muted" style="font-size:12.5px">Confidence</span><div class="meter ${p.tone === 'neutral' ? '' : p.tone}" style="flex:1;max-width:220px"><i style="width:${p.conf * 100}%"></i></div></div>
-            <p class="fine">Based on this tracker's 90-day history and days left before travel.</p></div>
+            <p class="fine">Based on this tracker's ${t.demo ? '90-day' : 'recorded'} history and days left before travel.</p></div>
           <div class="card-h" style="border-top:1px solid var(--line)"><h3>Recent price changes</h3></div>${changeLog(t)}</section>
-      </div>`;
+      </div>${legsCard(t)}${t.demo ? sourceCard : ''}`;
+  }
+
+  function monitorText(t) {
+    const prov = t.src && Providers.byId(t.src.provider);
+    if (t.demo) return 'Demo tracker: use Simulate price check to try alerts.';
+    if (!prov) return 'Prices you log are recorded and checked against your target.';
+    if (prov.id === 'transitous') return 'Checks once a day that this connection still runs. Fares come from what you log.';
+    if (prov.id === 'wikipedia') return 'Keeps your dates and reminds you. There is no live ticket feed for this attraction.';
+    return `Re-checks ${esc(prov.name)} every ${plural(S.prefs.providerEvery, 'hour')} while TravelWatch is open.`;
+  }
+
+  function sourceInfo(t, prov) {
+    if (t.id === 'sagrada') return '';
+    const rows = [];
+    if (t.demo) rows.push(['Source', '<span class="pill demo">Demo</span> Generated sample data, not a real listing']);
+    else if (prov) rows.push(['Source', `${esc(prov.name)} · ${prov.mode === 'cached' ? 'cached' : 'live'}`]);
+    else rows.push(['Source', 'Manual tracker: prices you log']);
+    if (t.priceSource === 'manual' && prov) rows.push(['Prices', 'Logged by you']);
+    if (t.src && t.src.lastChecked) rows.push(['Last checked', `${rel(t.src.lastChecked)}${t.src.error ? ` <span class="bad">· ${esc(t.src.error)}</span>` : ''}`]);
+    if (t.src && t.src.bookUrl) rows.push(['Booking', `<a class="link" href="${esc(t.src.bookUrl)}" target="_blank" rel="noopener">${esc(t.src.bookLabel || 'Provider site')}</a>`]);
+    rows.push(['Tracking since', fd(t.created)]);
+    return `<section class="card src-card"><div class="card-h"><h2>Data source</h2></div><dl class="kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></section>`;
+  }
+
+  function legsCard(t) {
+    if (!t.legs || t.legs.length < 1) return '';
+    return `<section class="card" style="margin-top:20px"><div class="card-h"><h2>Journey</h2><span class="sub">Scheduled times from the timetable</span></div>
+      <ol class="legs legs-lg">${t.legs.map((l) => `<li><b>${timeOf(l.dep)}</b> ${esc(l.from)} <span class="muted">→</span> <b>${timeOf(l.arr)}</b> ${esc(l.to)}<br><small class="muted">${esc(l.operator)}${l.line ? ' · ' + esc(l.line) : ''}</small></li>`).join('')}</ol></section>`;
   }
 
   function flexCalendar(t, m) {
@@ -575,11 +674,14 @@
   /* ---------- trips & budget ---------- */
   function tripCost(trip) {
     const items = shown().filter((t) => t.trip === trip.id);
-    const sum = (kind, key) => items.filter((t) => t.kind === kind && priced(t)).reduce((a, t) => a + (key === 'target' ? t.target * metrics(t).qty : metrics(t).total), 0);
+    const now = (t) => (priced(t) ? metrics(t).total : t.kind === 'tickets' && t.price ? t.price * (trip.travellers || 1) * Math.max(1, (t.dates || []).length && 1) : 0);
+    const atTgt = (t) => (priced(t) ? (t.target ? Math.min(t.target * metrics(t).qty, metrics(t).total) : metrics(t).total) : now(t));
+    const group = (pred) => { const g = items.filter(pred); return { items: g, now: g.reduce((a, t) => a + now(t), 0), target: g.reduce((a, t) => a + atTgt(t), 0), demo: g.some((t) => t.demo), unpriced: g.filter((t) => !now(t) && t.id !== 'sagrada').length }; };
+    const transport = group(isTransport), stays = group((t) => t.kind === 'stay'), attractions = group((t) => t.kind === 'tickets');
     const extras = (trip.extras || []).reduce((a, e) => a + (+e.amount || 0), 0);
-    const flights = sum('flight'), stays = sum('stay');
-    const atTarget = sum('flight', 'target') + sum('stay', 'target') + extras;
-    return { items, flights, stays, extras, total: flights + stays + extras, atTarget };
+    const total = transport.now + stays.now + attractions.now + extras;
+    const atTarget = transport.target + stays.target + attractions.target + extras;
+    return { items, transport, stays, attractions, flights: transport.now, extras, total, atTarget, savings: Math.max(0, total - atTarget) };
   }
 
   function viewTrips() {
@@ -592,16 +694,17 @@
         const tone = m && m.cur <= t.target ? 'good' : t.id === 'sagrada' && sagradaInfo() && sagradaInfo().onSale.length ? 'good' : '';
         let segs;
         if (t.kind === 'stay') segs = `<a class="gantt-bar ${tone}" href="#tracker-${esc(t.id)}" style="left:${pos(t.checkIn)}%;width:${pos(t.checkOut) - pos(t.checkIn)}%">${m ? money(m.total) : ''}</a>`;
-        else if (t.kind === 'flight') segs = `<a class="gantt-bar ${tone}" href="#tracker-${esc(t.id)}" style="left:calc(${pos(t.date)}% - ${pos(t.date) > 90 ? 64 : 0}px);width:64px">${m ? money(m.cur) : ''}</a>`;
+        else if (isTransport(t)) segs = `<a class="gantt-bar ${tone}" href="#tracker-${esc(t.id)}" title="${esc(t.category)}" style="left:calc(${pos(t.date)}% - ${pos(t.date) > 90 ? 64 : 0}px);width:64px">${m ? money(m.cur) : icon(KIND_ICON[t.kind])}</a>`;
         else segs = (t.dates || []).map((d) => { const s = t.id === 'sagrada' && L.snap && L.snap[d] ? L.snap[d].status : ''; return `<a class="gantt-bar ${s === 'on_sale' ? 'good' : s === 'sold_out' ? 'bad' : ''}" href="#tracker-${esc(t.id)}" title="${fd(d)}: ${(STATUS[s] || ['Watching'])[0]}" style="left:${pos(d)}%;width:${100 / span}%"></a>`; }).join('');
-        return `<div class="gantt-row"><span class="nowrap" style="overflow:hidden;text-overflow:ellipsis">${esc(t.short || t.name)}</span><div class="gantt-track">${segs}</div></div>`;
+        return `<div class="gantt-row"><span class="nowrap" style="overflow:hidden;text-overflow:ellipsis">${icon(KIND_ICON[t.kind] || 'radar', 'i gi')}${esc(t.short || t.name)}</span><div class="gantt-track">${segs}</div></div>`;
       }).join('');
       const dleft = daysUntil(trip.from);
       return `<section class="card"><div class="card-h"><div><h2>${esc(trip.name)}</h2><span class="sub">${esc(trip.place)} · ${fd(trip.from)} – ${fd(trip.to, { month: 'short', day: 'numeric', year: 'numeric' })} · ${plural(trip.travellers, 'traveller')}</span></div>
         <span class="pill neutral spacer">${dleft > 0 ? `In ${plural(dleft, 'day')}` : dleft === 0 ? 'Today' : 'Past'}</span></div>
-        <div class="trip-days"><div class="gantt"><div class="gantt-scale"><span></span><div><span>${fd(trip.from)}</span><span>${fd(trip.to)}</span></div></div>${bars || '<div class="muted">No trackers on this trip yet.</div>'}</div></div>
-        <div class="feed-bar"><span>Estimated cost <b>${money(c.total)}</b> of ${money(trip.budget)} budget</span><span class="muted">${c.items.length} trackers</span><a class="link spacer" href="#budget">Budget details</a></div></section>`;
-    }).join('')}<p class="muted" style="font-size:12.5px">Green bars are under target or on sale; red ticket dates are sold out. Prices other than Sagrada Família availability are demo data.</p></div>`;
+        <div class="trip-days"><div class="gantt"><div class="gantt-scale"><span></span><div><span>${fd(trip.from)}</span><span>${fd(trip.to)}</span></div></div>${bars || '<div class="muted">No trackers on this trip yet. Use Search, then pick this trip when you track something.</div>'}</div></div>
+        <div class="feed-bar"><span>Estimated cost <b>${money(c.total)}</b> of ${money(trip.budget)} budget</span><span class="muted">${plural(c.items.length, 'tracker')}</span>${c.savings ? `<span class="good">${money(c.savings)} possible savings</span>` : ''}<a class="link spacer" href="#budget">Budget details</a></div></section>`;
+    }).join('')}<div class="row"><button class="btn btn-sm" data-action="trip-add">${icon('plus')}New trip</button><a class="btn btn-sm" href="#search">${icon('search')}Find things to add</a></div>
+      <p class="muted" style="font-size:12.5px">Green bars are under target or on sale; red ticket dates are sold out. Items marked Demo use sample prices.</p></div>`;
   }
 
   function viewBudget() {
@@ -610,18 +713,22 @@
       const max = Math.max(trip.budget, c.total) || 1;
       const left = trip.budget - c.total;
       const seg = (v, cls) => (v > 0 ? `<i class="${cls}" style="width:${(v / max) * 100}%"></i>` : '');
-      return `<section class="card"><div class="card-h"><div><h2>${esc(trip.name)}</h2><span class="sub">${fd(trip.from)} – ${fd(trip.to)}</span></div>
+      return `<section class="card"><div class="card-h"><div class="trip-edit"><input type="text" class="trip-name" value="${esc(trip.name)}" data-tripf="${esc(trip.id)}" data-k="name" aria-label="Trip name">
+            <div class="row"><input type="date" value="${trip.from}" data-tripf="${esc(trip.id)}" data-k="from" aria-label="Trip start"><span class="muted">to</span><input type="date" value="${trip.to}" min="${trip.from}" data-tripf="${esc(trip.id)}" data-k="to" aria-label="Trip end">
+            <input type="number" min="1" max="20" value="${trip.travellers || 1}" data-tripf="${esc(trip.id)}" data-k="travellers" aria-label="Travellers" style="width:70px"><span class="muted">travellers</span></div></div>
           <label class="field spacer" style="grid-template-columns:auto 120px;align-items:center;gap:8px"><span>Budget</span><input type="number" min="0" step="50" value="${trip.budget}" data-budget="${esc(trip.id)}" aria-label="Budget for ${esc(trip.name)}"></label></div>
         <div class="card-b stack-v" style="gap:14px">
           <div class="row"><span style="font-size:24px;font-weight:650;letter-spacing:-.02em">${money(c.total)}</span><span class="muted">estimated</span>
             <span class="spacer ${left >= 0 ? 'good' : 'bad'}" style="font-weight:600">${left >= 0 ? money(left) + ' left' : money(-left) + ' over budget'}</span></div>
-          <div class="budget-bar" role="img" aria-label="Spending breakdown">${seg(c.flights, 'b-flight')}${seg(c.stays, 'b-stay')}${seg(c.extras, 'b-extra')}</div>
+          <div class="budget-bar" role="img" aria-label="Spending breakdown">${seg(c.transport.now, 'b-flight')}${seg(c.stays.now, 'b-stay')}${seg(c.attractions.now, 'b-tickets')}${seg(c.extras, 'b-extra')}</div>
           <div class="budget-lines">
-            <div class="bl"><i class="sw b-flight"></i><span>Flights <span class="pill demo">Demo</span></span><span class="muted">current prices</span><b class="num">${money(c.flights)}</b></div>
-            <div class="bl"><i class="sw b-stay"></i><span>Stays <span class="pill demo">Demo</span></span><span class="muted">current prices</span><b class="num">${money(c.stays)}</b></div>
+            ${[['b-flight', 'Transportation', c.transport, 'flights, trains and buses'], ['b-stay', 'Accommodation', c.stays, 'stays'], ['b-tickets', 'Attractions', c.attractions, 'tickets']].map(([cls, label, g, what]) =>
+              `<div class="bl"><i class="sw ${cls}"></i><span>${label} ${g.demo ? '<span class="pill demo">Demo</span>' : ''}</span><span class="muted">${g.items.length ? `${plural(g.items.length, 'tracker')}${g.unpriced ? `, ${g.unpriced} without a price` : ''}` : `no ${what} tracked`}</span><b class="num">${money(g.now)}</b></div>`).join('')}
             <div class="bl"><i class="sw b-extra"></i><span>Other costs</span><span class="muted">your estimates</span><b class="num">${money(c.extras)}</b></div>
           </div>
-          <p class="muted" style="font-size:13px">If every tracker reaches its target: <b class="good">${money(c.atTarget)}</b> (${money(c.total - c.atTarget)} less).</p>
+          <div class="budget-sum"><div><span class="muted">Budget remaining</span><b class="${left >= 0 ? 'good' : 'bad'}">${left >= 0 ? money(left) : '−' + money(-left)}</b></div>
+            <div><span class="muted">If every tracker hits its target</span><b class="good">${money(c.atTarget)}</b></div>
+            <div><span class="muted">Potential savings</span><b>${money(c.savings)}</b></div></div>
           <div><h3 style="margin-bottom:8px">Other costs</h3>${(trip.extras || []).map((e, i) => `<div class="extra-row">
               <input type="text" value="${esc(e.label)}" data-extra="${esc(trip.id)}" data-i="${i}" data-k="label" aria-label="Cost name">
               <input type="number" min="0" value="${+e.amount || 0}" data-extra="${esc(trip.id)}" data-i="${i}" data-k="amount" aria-label="Amount">
@@ -644,8 +751,8 @@
 
   function viewAlerts() {
     const f = S.ui.alertFilter;
-    const list = S.notifications.filter((n) => f === 'all' || (f === 'unread' ? !n.read : f === 'price' ? ['drop', 'target', 'prediction'].includes(n.type) : n.type === 'availability'));
-    const ic = { drop: ['down', 'good'], target: ['check', 'good'], availability: ['ticket', 'warn'], prediction: ['up', ''], system: ['info', ''] };
+    const list = S.notifications.filter((n) => f === 'all' || (f === 'unread' ? !n.read : f === 'price' ? ['drop', 'target', 'deal', 'prediction'].includes(n.type) : n.type === 'availability'));
+    const ic = { drop: ['down', 'good'], target: ['check', 'good'], deal: ['tag', 'good'], availability: ['ticket', 'warn'], prediction: ['up', ''], system: ['info', ''] };
     return `<div class="stack-v">${pushStatusCard()}
       <section class="card"><div class="card-h"><div class="seg" role="group" aria-label="Filter notifications">${[['all', 'All'], ['unread', 'Unread'], ['price', 'Price'], ['availability', 'Availability']].map(([k, l]) =>
         `<button data-action="alert-filter" data-f="${k}" aria-pressed="${f === k}">${l}</button>`).join('')}</div>
@@ -683,7 +790,8 @@
         <div class="card pref-rows">
           ${row('Price drops', 'Any drop on a monitored tracker', tog('types.drop', P.types.drop, 'Price drops'))}
           ${row('Target reached', 'A price falls to or below your target', tog('types.target', P.types.target, 'Target reached'))}
-          ${row('Availability and ticket openings', 'Sagrada Família reopenings, low availability', tog('types.availability', P.types.availability, 'Availability'))}
+          ${row('Significant deals', 'At least 15% below a tracker’s recorded average (needs a week of history)', tog('types.deal', P.types.deal, 'Significant deals'))}
+          ${row('Availability and ticket openings', 'Sagrada Família reopenings, limited availability, listings that disappear', tog('types.availability', P.types.availability, 'Availability'))}
           ${row('Price predictions', 'Buy or wait changes', tog('types.prediction', P.types.prediction, 'Predictions'))}
           ${row('System warnings', 'For example, the ticket feed stopped updating', tog('types.system', P.types.system, 'System warnings'))}
         </div></section>
@@ -695,7 +803,9 @@
           ${row('Ticket openings ignore quiet hours', 'Sagrada tickets usually sell out again within minutes', tog('urgentBypass', P.urgentBypass, 'Urgent bypass'))}
         </div></section>
       <section class="pref-section"><div><h2>Checking</h2><p>TravelWatch checks the ticket feed while it is open. For alerts when it is closed, deploy the Cloudflare worker from your Sagrada-Famalia-Tracker repo with the same ntfy topic.</p></div>
-        <div class="card pref-rows">${row('Check ticket availability every', '', `<select data-pref="checkEvery" style="width:140px" aria-label="Check frequency">${[1, 5, 15, 30].map((n) => `<option value="${n}" ${P.checkEvery === n ? 'selected' : ''}>${plural(n, 'minute')}</option>`).join('')}</select>`)}</div></section>
+        <div class="card pref-rows">${row('Check ticket availability every', '', `<select data-pref="checkEvery" style="width:140px" aria-label="Check frequency">${[1, 5, 15, 30].map((n) => `<option value="${n}" ${P.checkEvery === n ? 'selected' : ''}>${plural(n, 'minute')}</option>`).join('')}</select>`)}
+          ${row('Re-check tracked prices every', 'Flights, stays and tickets from keyed providers. Each check uses one search from your provider allowance.', `<select data-pref="providerEvery" style="width:140px" aria-label="Price check frequency">${[3, 6, 12, 24].map((n) => `<option value="${n}" ${P.providerEvery === n ? 'selected' : ''}>${plural(n, 'hour')}</option>`).join('')}</select>`)}</div></section>
+      ${providersSection()}
       <section class="pref-section"><div><h2>Per tracker</h2><p>Monitoring and notifications are separate. Turning notifications off keeps monitoring running.</p></div>
         <div class="card pref-rows">${S.trackers.map((t) => row(esc(t.name), t.monitoring ? 'Monitoring on' : 'Monitoring paused', sw(t.id, 'notify', t.notify, 'Notifications for ' + t.name))).join('')}</div></section>
       <section class="pref-section"><div><h2>Data</h2><p>Demo items use sample prices so you can try every feature.</p></div>
@@ -703,8 +813,25 @@
           ${row('Reset demo data', 'Restores the sample trackers, trips and notifications', '<button class="btn btn-sm btn-danger" data-action="reset">Reset</button>')}</div></section>`;
   }
 
+  let provStatus = { proxy: false };
+  function providersSection() {
+    const st = provStatus;
+    const rowsHtml = Providers.ALL.map((p) => {
+      let state;
+      if (p.id === 'demo') state = `<span class="pill demo">${S.prefs.showDemo ? 'On' : 'Hidden'}</span>`;
+      else if (!p.needsKey) state = '<span class="pill live"><i></i>Connected</span>';
+      else if (!st.proxy) state = '<span class="pill neutral">Needs Netlify or node serve.js</span>';
+      else state = st[p.statusKey] ? '<span class="pill live"><i></i>Connected</span>' : `<span class="pill neutral">Add ${p.keyName}</span>`;
+      return `<div class="prov"><div class="prov-h"><b>${esc(p.name)}</b>${state}<span class="pill ${p.mode === 'demo' ? 'demo' : 'neutral'}">${p.mode === 'live' ? 'Live' : p.mode === 'cached' ? 'Cached' : 'Demo'}</span></div>
+        <p>${esc(p.covers)}</p><p class="muted">${esc(p.cost)}${p.url ? ` <a class="link" href="${p.url}" target="_blank" rel="noopener">Docs</a>` : ''}</p></div>`;
+    }).join('');
+    return `<section class="pref-section" id="providers"><div><h2>Data providers</h2><p>Search results come from these sources. Keys are stored as Netlify environment variables and used only by the server function, never in this page. Live inventory from Omio, Trainline, Booking.com, Airbnb, Hostelworld and FlixBus is only available to approved commercial partners, so it is not included.</p>
+        <p style="margin-top:8px"><a class="link" href="https://github.com/tylerduzcode/Travel-Watch/blob/main/PROVIDERS.md" target="_blank" rel="noopener">Provider research and setup</a></p></div>
+      <div class="card prov-list">${rowsHtml}</div></section>`;
+  }
+
   /* ---------- routing ---------- */
-  const TITLES = { dashboard: 'Dashboard', trackers: 'My Trackers', deals: 'Deals', tickets: 'Ticket Availability', trips: 'My Trips', budget: 'Budget', alerts: 'Notifications', preferences: 'Settings' };
+  const TITLES = { dashboard: 'Dashboard', search: 'Search', trackers: 'My Trackers', deals: 'Deals', tickets: 'Ticket Availability', trips: 'My Trips', budget: 'Budget', alerts: 'Notifications', preferences: 'Settings' };
   const route = () => (location.hash.slice(1) || 'dashboard');
 
   function render(keepScroll) {
@@ -712,13 +839,15 @@
     const y = window.scrollY;
     let html;
     if (r.startsWith('tracker-')) html = viewTracker(r.slice(8));
-    else html = ({ dashboard: viewDashboard, trackers: viewTrackers, deals: viewDeals, tickets: viewTickets, trips: viewTrips, budget: viewBudget, alerts: viewAlerts, preferences: viewPrefs }[r] || viewDashboard)();
+    else html = ({ dashboard: viewDashboard, search: SearchUI.view, trackers: viewTrackers, deals: viewDeals, tickets: viewTickets, trips: viewTrips, budget: viewBudget, alerts: viewAlerts, preferences: viewPrefs }[r] || viewDashboard)();
     const t = r.startsWith('tracker-') ? T(r.slice(8)) : null;
     $('#page-title').textContent = t ? t.short || t.name : TITLES[r] || 'Dashboard';
     document.title = (t ? t.short || t.name : TITLES[r] || 'Dashboard') + ' · TravelWatch';
     $('#view').innerHTML = html;
     renderNav(r);
     mountCharts();
+    if (r === 'search') SearchUI.mount();
+    if (r === 'preferences' && S.ui.prefsAnchor) { const el = document.getElementById(S.ui.prefsAnchor); S.ui.prefsAnchor = null; if (el) el.scrollIntoView(); return; }
     if (keepScroll) window.scrollTo(0, y);
   }
 
@@ -726,7 +855,11 @@
     $$('.fig[data-chart]').forEach((el) => {
       const t = T(el.dataset.chart);
       if (!t) return;
-      PriceChart.mount(el, { history: t.history.slice(-S.ui.range), target: t.target, show: S.ui.show });
+      if (t.history.length) PriceChart.mount(el, { history: t.history.slice(-S.ui.range), target: t.target, show: S.ui.show });
+    });
+    $$('.fig[data-refchart]').forEach((el) => {
+      const t = T(el.dataset.refchart);
+      if (t && t.refHistory) PriceChart.mount(el, { history: t.refHistory, target: t.target, show: { target: true, avg: true, low: true } });
     });
   }
 
@@ -781,8 +914,11 @@
     } catch (e) { return false; }
   }
 
-  async function notifyUser(t, type, title, body, { urgent = false, click } = {}) {
+  // key: alerts with the same key within 48 hours are dropped, so one event never alerts twice.
+  async function notifyUser(t, type, title, body, { urgent = false, click, key } = {}) {
+    if (key && S.notifications.some((x) => x.key === key && Date.now() - Date.parse(x.at) < 48 * 3600e3)) return null;
     const n = { id: 'n' + Date.now() + Math.random().toString(36).slice(2, 6), tracker: t ? t.id : null, type, demo: !!(t && t.demo), at: new Date().toISOString(), read: false, title, body };
+    if (key) n.key = key;
     const muted = (t && !t.notify) || !S.prefs.types[type === 'drop' || type === 'target' ? type : type];
     if (t && !t.notify) n.silent = true;
     else if (!muted && inQuiet() && !(urgent && S.prefs.urgentBypass)) n.held = true;
@@ -792,7 +928,7 @@
       if (S.prefs.browserPush && 'Notification' in window && Notification.permission === 'granted') {
         try { const bn = new Notification(title, { body, tag: n.id }); bn.onclick = () => { window.focus(); if (click) window.open(click, '_blank'); }; } catch (e) { /* ignore */ }
       }
-      const tags = type === 'availability' ? ['rotating_light'] : type === 'drop' || type === 'target' ? ['chart_with_downwards_trend'] : ['bell'];
+      const tags = type === 'availability' ? ['rotating_light'] : type === 'drop' || type === 'target' || type === 'deal' ? ['chart_with_downwards_trend'] : ['bell'];
       const ok = await ntfy(title, body, { priority: urgent ? 5 : type === 'target' ? 4 : 3, tags, click: click || location.href.split('#')[0] + (t ? '#tracker-' + t.id : '#alerts') });
       if (ok) { n.pushed = true; save(); }
     }
@@ -821,7 +957,7 @@
       for (const h of hits) {
         const times = Sagrada.recentTimes(feed, h.date, prev && prev[h.date] && prev[h.date].lastCameBackAt);
         const line = `${fdw(h.date)}: ${h.kind === 'on_sale' ? 'on sale' : 'tickets came back just now'}${times.length ? ' (' + times.join(', ') + ')' : ''}`;
-        notifyUser(t, 'availability', 'Sagrada Família tickets open!', line + '. Tap to book on the official site.', { urgent: true, click: Sagrada.BOOKING_URL });
+        notifyUser(t, 'availability', 'Sagrada Família tickets open!', line + '. Tap to book on the official site.', { urgent: true, click: Sagrada.BOOKING_URL, key: `sagrada:${h.date}:${h.kind}:${(now[h.date] && now[h.date].lastCameBackAt) || ''}` });
       }
       S.sagradaPrev = now;
       if (Sagrada.isStale(feed)) {
@@ -850,6 +986,77 @@
     if (!document.hidden && L.checkedAt && Date.now() - L.checkedAt > S.prefs.checkEvery * 60 * 1000) checkSagrada(false);
   });
 
+  /* ---------- price observations and alerts ---------- */
+  // Record one price for today (replacing an earlier one from today) and raise any alerts it triggers.
+  function recordPrice(t, price, source) {
+    const before = priced(t) ? metrics(t) : null;
+    const day = isoDay(today());
+    t.history = t.history || [];
+    const last = t.history[t.history.length - 1];
+    if (last && last.d === day && !t.demo) last.p = price; else t.history.push({ d: day, p: price });
+    if (t.history.length > 400) t.history.shift();
+    if (source === 'manual' && t.priceSource !== 'provider') t.priceSource = 'manual';
+    if (!t.target) t.target = Math.round(price * 0.9);
+    save();
+    if (!before) return { first: true };
+    const prev = before.cur, d = price - prev, name = t.short || t.name;
+    const crossed = t.target && prev > t.target && price <= t.target;
+    if (crossed) notifyUser(t, 'target', `${name} hit your target`, `Now ${money(price)}, at or below your ${money(t.target)} target. Down ${money(-d)}.`, { key: `${t.id}:target:${day}` });
+    else if (d < 0) notifyUser(t, 'drop', `${name} dropped ${money(-d)}`, `Now ${money(price)}${price <= t.target ? `, under your ${money(t.target)} target` : `. Target is ${money(t.target)}`}.`, { key: `${t.id}:drop:${price}:${day}` });
+    const m = metrics(t);
+    if (!crossed && m.n >= 7 && price <= m.avg * 0.85) notifyUser(t, 'deal', `${name} is a strong deal`, `${money(price)} is ${Math.round((1 - price / m.avg) * 100)}% below its recorded average of ${money(m.avg)}.`, { key: `${t.id}:deal:${day}` });
+    return { d, crossed };
+  }
+
+  function setAvailability(t, text) {
+    const prev = t.availability;
+    if (prev === text) return;
+    t.availability = text;
+    save();
+    if (prev && /limited|left|no longer|not in|sold out/i.test(text))
+      notifyUser(t, 'availability', `${t.short || t.name}: ${text}`, `Was “${prev}”.${t.src && t.src.bookUrl ? ' Check the provider soon.' : ''}`, { key: `${t.id}:avail:${text}`, click: t.src && t.src.bookUrl });
+  }
+
+  // Re-check one tracker against its provider.
+  async function checkTracker(t, manual) {
+    const prov = t.src && Providers.byId(t.src.provider);
+    if (!prov || !prov.search || prov.id === 'demo' || prov.id === 'wikipedia' || t.src.checking) return;
+    t.src.checking = true;
+    if (manual) render(true);
+    try {
+      const hit = await Providers.recheck(t.src);
+      t.src.lastChecked = new Date().toISOString(); t.src.error = null;
+      if (!hit) setAvailability(t, prov.id === 'transitous' ? 'Not in timetable' : 'No longer listed');
+      else if (prov.id === 'transitous') setAvailability(t, 'Scheduled');
+      else {
+        if (hit.availability) setAvailability(t, hit.availability); else setAvailability(t, 'Available');
+        if (hit.price != null) { recordPrice(t, hit.price, 'provider'); if (hit.bookUrl) t.src.bookUrl = hit.bookUrl; }
+      }
+      if (manual) toast(hit ? (hit.price != null ? `Checked: ${money(hit.price)}.` : 'Checked: still in the timetable.') : 'Checked: not found any more.');
+    } catch (e) {
+      t.src.error = e.message;
+      if (manual) toast('Check failed: ' + e.message);
+    }
+    t.src.checking = false;
+    save();
+    const r = route();
+    if (manual || r === 'tracker-' + t.id || r === 'dashboard' || r === 'trackers') { if (!(document.activeElement && document.activeElement.matches('input, select, textarea'))) render(true); }
+  }
+
+  // Background sweep: keyed providers every few hours, timetables once a day. Never runs for demo trackers.
+  async function providerSweep() {
+    provStatus = await Providers.status();
+    const due = S.trackers.filter((t) => {
+      if (t.demo || !t.monitoring || !t.src) return false;
+      const p = Providers.byId(t.src.provider);
+      if (!p || !p.search || p.id === 'demo' || p.id === 'wikipedia') return false;
+      if (p.needsKey && !(provStatus.proxy && provStatus[p.statusKey])) return false;
+      const every = (p.id === 'transitous' ? 24 : S.prefs.providerEvery) * 3600e3;
+      return !t.src.lastChecked || Date.now() - Date.parse(t.src.lastChecked) > every;
+    });
+    for (const t of due) await checkTracker(t, false);
+  }
+
   /* ---------- demo price simulation ---------- */
   function simulate(t) {
     const m = metrics(t);
@@ -869,27 +1076,120 @@
     render(true);
   }
 
+  function logPrice(t) {
+    const m = priced(t) ? metrics(t) : null;
+    const unit = t.kind === 'stay' ? 'per night' : t.kind === 'tickets' ? 'per person' : 'per traveller';
+    openSheet('Log a price', `<p class="muted">Enter the price you see right now${t.src && t.src.bookUrl ? ` on <a class="link" href="${esc(t.src.bookUrl)}" target="_blank" rel="noopener">${esc(t.src.bookLabel || 'the provider')}</a>` : ''}. It is saved as today’s observation and checked against your target.</p>
+      <form id="logform" class="stack-v" style="gap:12px" novalidate><label class="field"><span>Price ($ ${unit})</span><input type="number" name="p" min="1" step="1" required value="${m ? m.cur : ''}"></label>
+      ${!t.target ? '<label class="field"><span>Target price ($)</span><input type="number" name="target" min="1" placeholder="Optional, defaults to 10% under"></label>' : ''}
+      <p id="logerr" class="bad" style="font-size:13px" hidden></p></form>`,
+      '<button class="btn" data-close>Cancel</button><button class="btn btn-primary" form="logform" type="submit">Save price</button>', (scrim) => {
+        $('#logform', scrim).addEventListener('submit', (e) => {
+          e.preventDefault();
+          const f = Object.fromEntries(new FormData(e.target));
+          const v = Math.round(+f.p);
+          if (!(v > 0)) { const el = $('#logerr', scrim); el.textContent = 'Enter a price above zero.'; el.hidden = false; return; }
+          if (+f.target > 0) t.target = Math.round(+f.target);
+          const out = recordPrice(t, v, 'manual');
+          closeSheet(); render(true);
+          toast(out.first ? `First price saved: ${money(v)}.` : out.d === 0 ? 'Saved. No change from last time.' : `Saved: ${out.d < 0 ? 'down' : 'up'} ${money(Math.abs(out.d))}.`);
+        });
+      });
+  }
+
+  /* ---------- from search results ---------- */
+  const cityOf = (x) => String(x || '').replace(/\s*\(.*\)\s*$/, '').trim();
+  // Flights: use the matched airport's city, so a typo like "ho chi mihn" becomes "Ho Chi Minh City".
+  const placeName = (x, kind) => {
+    const a = kind === 'flight' && window.Places ? Places.airport(x) : null;
+    const c = a && a.country ? a.city : cityOf(x);
+    return c.charAt(0).toUpperCase() + c.slice(1);
+  };
+  const codeOf = (x) => { const m = String(x || '').match(/\(([A-Z]{3})\)\s*$/); return m ? m[1] : cityOf(x).split(/[ ,]/)[0].slice(0, 14); };
+  function createFromResult(r, q, o, meta) {
+    const id = 'tw-' + Date.now().toString(36);
+    const day = isoDay(today());
+    const kind = r.cat === 'attraction' ? 'tickets' : r.cat;
+    const t = {
+      id, kind, demo: r.mode === 'demo', monitoring: o.monitoring, notify: o.notify, saved: true, created: day, trip: o.trip || null,
+      target: o.target || null, maxPrice: o.maxPrice || null, image: r.image || null, imageCredit: r.imageCredit || null,
+      src: { provider: r.provider, mode: r.mode, cat: r.cat, params: r.params, matchKey: r.matchKey, bookUrl: r.bookUrl, bookLabel: r.bookLabel, lastChecked: new Date().toISOString() },
+    };
+    if (TRANSPORT.includes(kind)) {
+      Object.assign(t, { category: { flight: 'Flight', train: 'Train', bus: 'Bus' }[kind], name: `${placeName(q.from, kind)} to ${placeName(q.to, kind)}`, short: `${codeOf(r.from)} → ${codeOf(r.to)}`,
+        destination: cityOf(q.to), place: `${r.from} → ${r.to}`, date: q.date, depTime: timeOf(r.depLocal), arrTime: timeOf(r.arrLocal), durMin: r.durMin, transfers: r.transfers,
+        operator: r.operator, line: r.flightNumbers || r.title, passengers: q.adults || 1, cabin: kind === 'flight' ? (r.cabin || 'Economy') : null, baggage: r.baggage || null,
+        legs: r.legs || null, roundTrip: kind === 'flight' && q.trip === 'round' ? q.ret : null, availability: r.provider === 'transitous' ? 'Scheduled' : 'Seats available' });
+      if (meta && meta.insights && r.provider === 'serpapi-flights') { t.refHistory = meta.insights.history; t.insights = { level: meta.insights.level, range: meta.insights.range, lowest: meta.insights.lowest }; }
+    } else if (kind === 'stay') {
+      Object.assign(t, { images: r.images && r.images.length ? r.images : null, category: r.type, name: r.title, short: r.title.length > 22 ? r.title.slice(0, 20) + '…' : r.title, destination: r.location, place: r.location,
+        checkIn: q.checkIn, checkOut: q.checkOut, room: r.room, rating: r.rating, reviews: r.reviews, availability: r.availability, scene: r.scene, passengers: q.guests || 1 });
+    } else {
+      Object.assign(t, { category: 'Tickets', name: r.title, short: r.title.length > 22 ? r.title.slice(0, 20) + '…' : r.title, destination: r.location, place: r.desc || r.location,
+        desc: r.desc, dates: o.dates, times: o.times, officialUrl: r.officialUrl, price: r.price, availability: r.provider === 'wikipedia' ? 'Watching · check official site' : 'Watching' });
+    }
+    if (kind !== 'tickets') {
+      const price = r.price != null ? r.price : o.current;
+      if (r.mode === 'demo' && price) t.history = DEMO.history(Date.now() % 100000, 60, Math.round(price * 1.08), price, Math.max(1, price * 0.03));
+      else t.history = price ? [{ d: day, p: price }] : [];
+      t.priceSource = r.mode === 'demo' ? 'demo' : r.price != null ? 'provider' : price ? 'manual' : 'none';
+      if (!t.target && price) t.target = Math.round(price * 0.9);
+    }
+    S.trackers.unshift(t);
+    save();
+    renderNav(route());
+    return t;
+  }
+
+  function newTripFor(r, q) {
+    const from = q.date || q.checkIn || isoDay(today());
+    const trip = { id: 'trip-' + Date.now().toString(36), name: `${cityOf(q.to)} trip`, place: cityOf(q.to), from, to: q.ret || q.checkOut || addDays(from, 4), budget: 1500, travellers: q.adults || q.guests || 1, extras: [] };
+    S.trips.push(trip);
+    save();
+    return trip.id;
+  }
+
+  function watchSagradaDate(iso) {
+    const s = T('sagrada');
+    if (!s) return;
+    if (s.dates.includes(iso)) { s.dates = s.dates.filter((x) => x !== iso); toast(`Stopped watching ${fd(iso)}.`); }
+    else {
+      s.dates = [...s.dates, iso].sort();
+      if (L.feed) { S.sagradaPrev = Object.assign({}, S.sagradaPrev, Sagrada.snapshot(L.feed, [iso], null)); }
+      const st = L.feed ? Sagrada.dateStatus(L.feed, iso).status : '';
+      toast(st === 'on_sale' ? `Watching ${fd(iso)}. It is on sale now: book on the official site.` : `Watching ${fd(iso)}. You will be alerted when it reopens.`);
+    }
+    if (L.feed) L.snap = Sagrada.snapshot(L.feed, s.dates, S.sagradaPrev);
+    save();
+  }
+
   /* ---------- tracker form ---------- */
   function trackerForm(t, preset) {
     const isNew = !t;
     const kind = t ? t.kind : (preset && preset.kind) || 'flight';
+    const KINDS = [['flight', 'Flight'], ['train', 'Train'], ['bus', 'Bus'], ['stay', 'Stay'], ['tickets', 'Tickets']];
     const v = t || preset || {};
     const tripOpts = `<option value="">No trip</option>${S.trips.map((x) => `<option value="${esc(x.id)}" ${v.trip === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}`;
-    const kindSeg = isNew ? `<div class="seg" role="group" aria-label="Type">${[['flight', 'Flight'], ['stay', 'Stay'], ['tickets', 'Tickets']].map(([k, l]) => `<button type="button" data-kind="${k}" aria-pressed="${kind === k}">${l}</button>`).join('')}</div>` : '';
+    const kindSeg = isNew ? `<p class="muted" style="font-size:13px">For providers TravelWatch can search, use <a class="link" href="#search" data-close>Search</a> and Track price instead. Manual trackers record the prices you log.</p>
+      <div class="seg kind-seg" role="group" aria-label="Type">${KINDS.map(([k, l]) => `<button type="button" data-kind="${k}" aria-pressed="${kind === k}">${l}</button>`).join('')}</div>` : '';
     const fields = (k) => {
-      const common = `<label class="field"><span>Name</span><input type="text" name="name" required value="${esc(v.name || '')}" placeholder="${k === 'flight' ? 'Minneapolis to Rome' : k === 'stay' ? 'Hostel or apartment name' : 'Attraction name'}"></label>`;
-      if (k === 'flight') return common + `<div class="grid-2"><label class="field"><span>Route</span><input type="text" name="place" required value="${esc(v.place || '')}" placeholder="MSP → FCO"></label>
+      const common = `<label class="field"><span>Name</span><input type="text" name="name" required value="${esc(v.name || '')}" placeholder="${k === 'flight' ? 'Minneapolis to Rome' : k === 'train' || k === 'bus' ? 'Prague to Vienna' : k === 'stay' ? 'Hostel or apartment name' : 'Attraction name'}"></label>`;
+      const link = `<label class="field"><span>Listing link (optional)</span><input type="url" name="link" value="${esc(v.link || '')}" placeholder="https://"></label>`;
+      if (TRANSPORT.includes(k)) return common + `<div class="grid-2"><label class="field"><span>Route</span><input type="text" name="place" required value="${esc(v.place || '')}" placeholder="${k === 'flight' ? 'MSP → FCO' : 'Praha hl.n. → Wien Hbf'}"></label>
         <label class="field"><span>Departure</span><input type="date" name="date" required value="${esc(v.date || '')}"></label>
         <label class="field"><span>Travellers</span><input type="number" name="passengers" min="1" max="9" value="${v.passengers || 1}"></label>
-        <label class="field"><span>Cabin</span><select name="cabin">${['Economy', 'Premium economy', 'Business'].map((c) => `<option ${v.cabin === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
-        ${isNew ? '<label class="field"><span>Current fare ($)</span><input type="number" name="current" min="1" required placeholder="720"></label>' : ''}
-        <label class="field"><span>Target fare ($)</span><input type="number" name="target" min="1" required value="${v.target || ''}"></label></div>`;
+        ${k === 'flight' ? `<label class="field"><span>Cabin</span><select name="cabin">${['Economy', 'Premium economy', 'Business'].map((c) => `<option ${v.cabin === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label>`
+          : `<label class="field"><span>Operator</span><input type="text" name="operator" value="${esc(v.operator || '')}" placeholder="${k === 'bus' ? 'Bus company' : 'Rail company'}"></label>`}
+        ${isNew ? '<label class="field"><span>Current fare ($)</span><input type="number" name="current" min="1" required placeholder="45"></label>' : ''}
+        <label class="field"><span>Target fare ($)</span><input type="number" name="target" min="1" required value="${v.target || ''}"></label>
+        <label class="field"><span>Maximum you would pay ($)</span><input type="number" name="maxPrice" min="1" value="${v.maxPrice || ''}" placeholder="Optional"></label></div>${link}`;
       if (k === 'stay') return common + `<div class="grid-2"><label class="field"><span>Area</span><input type="text" name="destination" required value="${esc(v.destination || '')}" placeholder="Trastevere, Rome"></label>
         <label class="field"><span>Room type</span><input type="text" name="room" value="${esc(v.room || '')}" placeholder="Private double room"></label>
         <label class="field"><span>Check-in</span><input type="date" name="checkIn" required value="${esc(v.checkIn || '')}"></label>
         <label class="field"><span>Check-out</span><input type="date" name="checkOut" required value="${esc(v.checkOut || '')}"></label>
         ${isNew ? '<label class="field"><span>Current nightly price ($)</span><input type="number" name="current" min="1" required placeholder="85"></label>' : ''}
-        <label class="field"><span>Target nightly price ($)</span><input type="number" name="target" min="1" required value="${v.target || ''}"></label></div>`;
+        <label class="field"><span>Target nightly price ($)</span><input type="number" name="target" min="1" required value="${v.target || ''}"></label>
+        <label class="field"><span>Maximum per night ($)</span><input type="number" name="maxPrice" min="1" value="${v.maxPrice || ''}" placeholder="Optional"></label></div>${link}`;
       return common + `<div class="grid-2"><label class="field"><span>Place</span><input type="text" name="destination" required value="${esc(v.destination || '')}"></label>
         <label class="field"><span>Visit date</span><input type="date" name="date" required value="${esc((v.dates && v.dates[0]) || '')}"></label>
         <label class="field"><span>Availability</span><select name="availability">${['Available', 'Limited', 'Sold out'].map((c) => `<option ${(v.availability || '').startsWith(c) ? 'selected' : ''}>${c}</option>`).join('')}</select></label></div>`;
@@ -897,7 +1197,7 @@
     const body = `${kindSeg}<form id="tform" class="stack-v" style="gap:12px" novalidate><div id="tfields">${fields(kind)}</div>
       <label class="field"><span>Trip</span><select name="trip">${tripOpts}</select></label>
       <p id="ferr" class="bad" style="font-size:13px" hidden></p>
-      ${isNew ? '<p class="muted" style="font-size:12.5px">TravelWatch cannot fetch prices from booking sites yet. New trackers start with sample history and are marked Demo.</p>' : ''}</form>`;
+      ${isNew ? '<p class="muted" style="font-size:12.5px">Your price is saved as the first observation. Use “Log a price” on the tracker whenever you check again; TravelWatch alerts you when one reaches your target.</p>' : ''}</form>`;
     const foot = `<button class="btn" data-close>Cancel</button><button class="btn btn-primary" form="tform" type="submit">${isNew ? 'Create tracker' : 'Save changes'}</button>`;
     let curKind = kind;
     openSheet(isNew ? 'New tracker' : 'Edit tracker', body, foot, (scrim) => {
@@ -914,15 +1214,18 @@
         if (missing) { missing.focus(); return err('Please fill in ' + missing.closest('.field').querySelector('span').textContent.toLowerCase() + '.'); }
         if (curKind === 'stay' && f.checkOut <= f.checkIn) return err('Check-out must be after check-in.');
         const target = +f.target;
+        if (f.maxPrice && +f.maxPrice < target) return err('The maximum should be at or above the target.');
         const data = { name: f.name.trim(), short: f.name.trim().length > 22 ? f.name.trim().slice(0, 20) + '…' : f.name.trim(), trip: f.trip || null };
-        if (curKind === 'flight') Object.assign(data, { place: f.place.trim(), date: f.date, passengers: +f.passengers || 1, cabin: f.cabin, target, destination: f.place.split(/→|->|-/).pop().trim() || f.place });
+        if (f.link !== undefined) data.link = /^https?:\/\//.test(f.link.trim()) ? f.link.trim() : null;
+        if (f.maxPrice !== undefined) data.maxPrice = +f.maxPrice || null;
+        if (TRANSPORT.includes(curKind)) Object.assign(data, { place: f.place.trim(), date: f.date, passengers: +f.passengers || 1, target, destination: f.place.split(/→|->|-/).pop().trim() || f.place }, curKind === 'flight' ? { cabin: f.cabin } : { operator: (f.operator || '').trim() || null });
         if (curKind === 'stay') Object.assign(data, { destination: f.destination.trim(), place: f.destination.trim(), room: f.room.trim() || 'Room', checkIn: f.checkIn, checkOut: f.checkOut, target });
         if (curKind === 'tickets') Object.assign(data, { destination: f.destination.trim(), place: f.destination.trim(), dates: [f.date], availability: f.availability });
         if (isNew) {
           const id = 'tw-' + Date.now().toString(36);
           const cur = +f.current || 0;
-          const nt = Object.assign({ id, kind: curKind, category: curKind === 'flight' ? 'Flight' : curKind === 'stay' ? 'Stay' : 'Tickets', demo: true, monitoring: true, notify: true, saved: false, created: isoDay(today()), availability: 'Available' }, data);
-          if (curKind !== 'tickets') nt.history = DEMO.history(Date.now() % 100000, 90, Math.round(cur * 1.1), cur, Math.max(2, cur * 0.03));
+          const nt = Object.assign({ id, kind: curKind, category: { flight: 'Flight', train: 'Train', bus: 'Bus', stay: 'Stay', tickets: 'Tickets' }[curKind], demo: false, monitoring: true, notify: true, saved: false, created: isoDay(today()), availability: curKind === 'tickets' ? f.availability : 'Available' }, data);
+          if (curKind !== 'tickets') { nt.history = [{ d: isoDay(today()), p: cur }]; nt.priceSource = 'manual'; }
           S.trackers.unshift(nt);
           save(); closeSheet(); location.hash = 'tracker-' + id; toast('Tracker created.');
         } else {
@@ -932,6 +1235,24 @@
         }
       });
     });
+  }
+
+  function editWatch(t) {
+    openSheet('Edit watched dates', `<form id="wform" class="stack-v" style="gap:12px" novalidate>
+        <label class="field"><span>Visit dates</span><input type="text" name="dates" value="${esc((t.dates || []).join(', '))}"><small>YYYY-MM-DD, separated by commas.</small></label>
+        <label class="field"><span>Admission times</span><input type="text" name="times" value="${esc((t.times || []).join(', '))}" placeholder="Any time"></label>
+        <label class="field"><span>Trip</span><select name="trip"><option value="">No trip</option>${S.trips.map((x) => `<option value="${esc(x.id)}" ${t.trip === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+        <p id="werr" class="bad" style="font-size:13px" hidden></p></form>`,
+      '<button class="btn" data-close>Cancel</button><button class="btn btn-primary" form="wform" type="submit">Save changes</button>', (scrim) => {
+        $('#wform', scrim).addEventListener('submit', (e) => {
+          e.preventDefault();
+          const f = Object.fromEntries(new FormData(e.target));
+          const dates = f.dates.split(/[,\s]+/).filter((x) => /^\d{4}-\d\d-\d\d$/.test(x));
+          if (!dates.length) { const el = $('#werr', scrim); el.textContent = 'Enter at least one date.'; el.hidden = false; return; }
+          Object.assign(t, { dates: dates.sort(), times: f.times.split(/[,\s]+/).filter((x) => /^\d{1,2}:\d\d$/.test(x)), trip: f.trip || null });
+          save(); closeSheet(); render(true); toast('Changes saved.');
+        });
+      });
   }
 
   function confirmDelete(t) {
@@ -946,10 +1267,22 @@
     if (!a && nav && !e.target.closest('.switch, a, button, input, select')) { location.hash = nav.dataset.href.slice(1); return; }
     if (!a) return;
     const d = a.dataset;
+    if (d.action.startsWith('s-') && SearchUI.onClick(e, a)) { e.preventDefault(); return; }
     const t = d.id ? T(d.id) : null;
     switch (d.action) {
+      case 'go-search': e.preventDefault(); S.ui.search = S.ui.search || {}; S.ui.search.cat = d.cat; save(); location.hash = 'search'; break;
+      case 'check-tracker': checkTracker(t, true); break;
+      case 'hero-photo': t.image = t.images[+d.i]; save(); render(true); break;
+      case 'log-price': logPrice(t); break;
+      case 'trip-add': {
+        const from = addDays(isoDay(today()), 30);
+        S.trips.push({ id: 'trip-' + Date.now().toString(36), name: 'New trip', place: '', from, to: addDays(from, 5), budget: 1500, travellers: 1, extras: [] });
+        save(); location.hash = 'budget'; toast('Trip added. Rename it and set dates on the Budget page.');
+        break;
+      }
       case 'new-tracker': trackerForm(null); break;
       case 'edit':
+        if (t.src && t.kind === 'tickets' && t.id !== 'sagrada') { editWatch(t); break; }
         if (t.id === 'sagrada') { const p = $('#sagrada-panel'); if (p) p.scrollIntoView({ behavior: 'smooth' }); toast('Pick dates in the availability calendar to watch or stop watching them.'); }
         else trackerForm(t);
         break;
@@ -988,20 +1321,7 @@
         break;
       }
       case 'check-now': checkSagrada(true); break;
-      case 'watch-date': {
-        const s = T('sagrada');
-        const iso = d.date;
-        if (s.dates.includes(iso)) { s.dates = s.dates.filter((x) => x !== iso); toast(`Stopped watching ${fd(iso)}.`); }
-        else {
-          s.dates = [...s.dates, iso].sort();
-          if (L.feed) { S.sagradaPrev = Object.assign({}, S.sagradaPrev, Sagrada.snapshot(L.feed, [iso], null)); }
-          const st = L.feed ? Sagrada.dateStatus(L.feed, iso).status : '';
-          toast(st === 'on_sale' ? `Watching ${fd(iso)}. It is on sale now: book on the official site.` : `Watching ${fd(iso)}. You will be alerted when it reopens.`);
-        }
-        if (L.feed) L.snap = Sagrada.snapshot(L.feed, s.dates, S.sagradaPrev);
-        save(); render(true);
-        break;
-      }
+      case 'watch-date': watchSagradaDate(d.date); render(true); break;
       case 'restore-sagrada': S.trackers.push(clone(DEMO.trackers.find((x) => x.id === 'sagrada'))); save(); checkSagrada(true); break;
       case 'simulate': simulate(t); break;
       case 'flex-pick': {
@@ -1052,8 +1372,12 @@
     }
   });
 
+  document.addEventListener('submit', (e) => { SearchUI.onSubmit(e); });
+  document.addEventListener('input', (e) => { SearchUI.onInput(e.target); });
+
   document.addEventListener('change', (e) => {
     const el = e.target;
+    if (route() === 'search' && SearchUI.onChange(el)) return;
     if (el.dataset.toggle) {
       const t = T(el.dataset.id);
       t[el.dataset.toggle] = el.checked;
@@ -1071,10 +1395,16 @@
       const path = el.dataset.pref.split('.');
       let o = S.prefs;
       while (path.length > 1) o = o[path.shift()];
-      o[path[0]] = el.type === 'checkbox' ? el.checked : el.dataset.pref === 'checkEvery' ? +el.value : el.value;
+      o[path[0]] = el.type === 'checkbox' ? el.checked : ['checkEvery', 'providerEvery'].includes(el.dataset.pref) ? +el.value : el.value;
       save();
       if (el.dataset.pref === 'checkEvery') schedule();
       render(true);
+    } else if (el.dataset.tripf) {
+      const tr = S.trips.find((x) => x.id === el.dataset.tripf);
+      const k = el.dataset.k;
+      tr[k] = k === 'travellers' ? Math.max(1, +el.value || 1) : el.value;
+      if (k === 'from' && tr.to < tr.from) tr.to = tr.from;
+      save(); render(true);
     } else if (el.dataset.budget) {
       S.trips.find((x) => x.id === el.dataset.budget).budget = Math.max(0, +el.value || 0); save(); render(true);
     } else if (el.dataset.extra) {
@@ -1090,8 +1420,17 @@
     else { render(true); $('#search').focus(); }
   });
 
+  /* ---------- helpers for search.js ---------- */
+  window.TW = {
+    get S() { return S; }, get L() { return L; }, save, render, route, esc, money, icon, fd, fdw, rel, isoDay, today, addDays, plural, toast, openSheet, closeSheet, T, STATUS,
+    createFromResult, newTripFor, watchSagradaDate,
+  };
+
   /* ---------- start ---------- */
   render();
   checkSagrada(false);
   schedule();
+  Providers.status().then((st) => { provStatus = st; if (route() === 'preferences') render(true); });
+  setTimeout(providerSweep, 4000);
+  setInterval(providerSweep, 15 * 60 * 1000);
 }

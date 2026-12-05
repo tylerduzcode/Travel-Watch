@@ -12,7 +12,7 @@
     const span = hi - lo || 1;
     const step0 = span / n;
     const mag = Math.pow(10, Math.floor(Math.log10(step0)));
-    const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= step0) || step0;
+    const step = Math.max(1, [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= step0) || step0);
     const out = [];
     for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(v);
     return out;
@@ -60,12 +60,14 @@
     const lowIdx = prices.indexOf(Math.min(...prices));
     const avg = prices.reduce((a, b) => a + b, 0) / prices.length;
 
-    const M = { l: narrow ? 40 : 52, r: narrow ? 70 : 92, t: 14, b: 26 };
+    const M = { l: narrow ? 40 : 52, r: narrow ? 76 : 108, t: 14, b: 26 };
     let lo = Math.min(...prices), hi = Math.max(...prices);
     if (show.target && o.target) { lo = Math.min(lo, o.target); hi = Math.max(hi, o.target); }
+    if (hi - lo < 4) { const c = (hi + lo) / 2; lo = c - 2; hi = c + 2; } // keep whole-dollar ticks distinct
     const pad = (hi - lo) * 0.12 || hi * 0.05 || 1;
     lo -= pad; hi += pad;
-    const x = (i) => M.l + (i / Math.max(1, h.length - 1)) * (W - M.l - M.r);
+    // A single observation sits at the right edge (today) rather than the left.
+    const x = (i) => (h.length === 1 ? W - M.r : M.l + (i / (h.length - 1)) * (W - M.l - M.r));
     const y = (v) => M.t + (1 - (v - lo) / (hi - lo)) * (H - M.t - M.b);
     el._geo = { x, y, M, W, H };
 
@@ -81,13 +83,13 @@
       s += `<text class="axis" x="${M.l - 8}" y="${y(t) + 4}" text-anchor="end">${money(t, cur)}</text>`;
     }
     // x labels
-    const xt = narrow ? 3 : 5;
-    for (let k = 0; k < xt; k++) {
-      const i = Math.round((k / (xt - 1)) * (h.length - 1));
-      const anchor = k === 0 ? 'start' : k === xt - 1 ? 'end' : 'middle';
+    const xt = Math.min(narrow ? 3 : 5, h.length);
+    const idx = [...new Set(Array.from({ length: xt }, (_, k) => Math.round((k / Math.max(1, xt - 1)) * (h.length - 1))))];
+    idx.forEach((i, k) => {
+      const anchor = idx.length === 1 || k === idx.length - 1 ? 'end' : k === 0 ? 'start' : 'middle';
       s += `<text class="axis" x="${x(i)}" y="${H - 6}" text-anchor="${anchor}">${fmtDate(h[i].d)}</text>`;
-    }
-    s += `<path class="area" d="${area}"/>`;
+    });
+    if (h.length > 1) s += `<path class="area" d="${area}"/>`;
     if (show.target && o.target) {
       const ty = y(o.target);
       s += `<defs><clipPath id="${id}"><rect x="0" y="${ty}" width="${W}" height="${H}"/></clipPath></defs>`;
