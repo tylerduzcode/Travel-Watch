@@ -553,6 +553,10 @@ th.num, td.num { text-align: right }
 .sgrid { display: grid; gap: 10px; align-items: end }
 .sgrid-flight { grid-template-columns: minmax(0, 1.4fr) 34px minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) 96px }
 .sgrid-ground { grid-template-columns: minmax(0, 1.5fr) 34px minmax(0, 1.5fr) minmax(0, 1fr) 96px }
+.sgrid-ground.rt { grid-template-columns: minmax(0, 1.4fr) 34px minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) 96px }
+.dir-h { font-size: 15px; margin: 6px 0 -2px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap }
+.dir-h .muted { font-weight: 500; font-size: 13px }
+.res-price b.est { font-size: 16px }
 .sgrid-stay { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr) 90px minmax(0, 1fr) }
 .sgrid-attr { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.4fr) minmax(0, 1fr) }
 .sgrid .field > span { font-size: 12px; color: var(--muted) }
@@ -689,7 +693,7 @@ th.num, td.num { text-align: right }
 @media (max-width: 1100px) {
   .sgrid-flight { grid-template-columns: minmax(0, 1fr) 34px minmax(0, 1fr); }
   .sgrid-flight .field:nth-of-type(n+3) { grid-column: span 1 }
-  .sgrid-ground { grid-template-columns: minmax(0, 1fr) 34px minmax(0, 1fr) }
+  .sgrid-ground, .sgrid-ground.rt { grid-template-columns: minmax(0, 1fr) 34px minmax(0, 1fr) }
   .sgrid-stay { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) }
   .search-body { grid-template-columns: minmax(0, 1fr) }
   .filters { position: static; max-height: none }
@@ -715,7 +719,7 @@ th.num, td.num { text-align: right }
 @media (max-width: 600px) {
   .cat-tabs button { padding: 0 11px; gap: 6px }
   .cat-tabs button span { font-size: 13.5px }
-  .sgrid-flight, .sgrid-ground { grid-template-columns: minmax(0, 1fr) 40px }
+  .sgrid-flight, .sgrid-ground, .sgrid-ground.rt { grid-template-columns: minmax(0, 1fr) 40px }
   .sgrid-flight .f-from, .sgrid-ground .f-from { grid-column: 1 / 2 }
   .sgrid-flight .swap, .sgrid-ground .swap { grid-column: 2; grid-row: 1 / 3; align-self: center; width: 40px }
   .sgrid-flight .f-to, .sgrid-ground .f-to { grid-column: 1 / 2 }

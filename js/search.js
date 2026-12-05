@@ -27,13 +27,14 @@
     s.cat = s.cat || 'flight';
     s.q = Object.assign({
       flight: { from: 'Minneapolis (MSP)', to: 'Barcelona (BCN)', date: '2026-12-26', ret: '2027-01-02', trip: 'round', adults: 1, flex: true },
-      train: { from: 'Prague', to: 'Vienna', date: '2026-12-15', adults: 1 },
-      bus: { from: 'Prague', to: 'Vienna', date: '2026-12-15', adults: 1 },
+      train: { from: 'Prague', to: 'Vienna', date: '2026-12-15', ret: '2026-12-22', trip: 'round', adults: 1 },
+      bus: { from: 'Prague', to: 'Vienna', date: '2026-12-15', ret: '2026-12-22', trip: 'round', adults: 1 },
       stay: { to: 'Barcelona', checkIn: '2026-12-26', checkOut: '2027-01-02', guests: 1, type: 'any' },
       attraction: { to: 'Barcelona', term: '', date: '2026-12-29' },
     }, s.q || {});
     for (const k of Object.keys(s.q)) {
       const q = s.q[k];
+      if ((k === 'train' || k === 'bus') && !q.trip) { q.trip = 'round'; q.ret = q.ret || addDays(q.date, 7); }
       for (const f of ['date', 'checkIn']) if (q[f] && q[f] < t) q[f] = soon;
       if (q.ret && q.ret <= q.date) q.ret = addDays(q.date, 7);
       if (q.checkOut && q.checkOut <= q.checkIn) q.checkOut = addDays(q.checkIn, 3);
@@ -64,6 +65,7 @@
     const s = st();
     const cat = s.cat;
     const q = Object.assign({}, s.q[cat]);
+    if ((cat === 'train' || cat === 'bus') && q.trip !== 'round') delete q.ret;
     if (cat === 'flight') { if (q.trip === 'multi') { q.legs = q.legs.map((l) => Object.assign({}, l)); syncMulti(q); delete q.ret; delete q.flex; } else delete q.legs; }
     const err = validate(cat, q);
     if (err) { h().toast(err); return; }
@@ -105,7 +107,7 @@
     const d = q.date || q.checkIn;
     if (d && d < today) return 'Pick a date from today on.';
     if (cat === 'stay' && q.checkOut <= q.checkIn) return 'Check-out must be after check-in.';
-    if (cat === 'flight' && q.trip === 'round' && (!q.ret || q.ret < q.date)) return 'Pick a return date on or after departure.';
+    if ((cat === 'flight' || cat === 'train' || cat === 'bus') && q.trip === 'round' && (!q.ret || q.ret < q.date)) return 'Pick a return date on or after departure.';
     return null;
   }
 
@@ -171,11 +173,13 @@
         <label class="switch flex-sw"><input type="checkbox" name="flex" ${q.flex ? 'checked' : ''}><span class="track"></span><span class="lbl">Flexible dates: show the cheapest days nearby</span></label>
         ${dl}`;
     } else if (c === 'train' || c === 'bus') {
-      f = `<div class="sgrid sgrid-ground">
+      f = `<div class="trip-type seg" role="group" aria-label="Trip type">${[['round', 'Round trip'], ['one', 'One way']].map(([k, l]) => `<button type="button" data-action="s-trip" data-trip="${k}" aria-pressed="${q.trip === k}">${l}</button>`).join('')}</div>
+        <div class="sgrid sgrid-ground${q.trip === 'round' ? ' rt' : ''}">
           ${field('From', inp('from', q.from, 'placeholder="City or station" required'), 'f-from')}
           <button type="button" class="icon-btn swap" data-action="s-swap" aria-label="Swap origin and destination">${h().icon('swap')}</button>
           ${field('To', inp('to', q.to, 'placeholder="City or station" required'), 'f-to')}
-          ${field('Date', date('date', q.date))}
+          ${field('Depart', date('date', q.date))}
+          ${q.trip === 'round' ? field('Return', date('ret', q.ret, q.date || minD)) : ''}
           ${field('Travellers', num('adults', q.adults))}
         </div>`;
     } else if (c === 'stay') {
@@ -198,7 +202,7 @@
   }
 
   function sourceHint(c) {
-    const live = { flight: status.serpapi ? 'Live prices from Google Flights' : 'Demo fares until a flight provider key is added', train: 'Live timetables from Transitous. Fares are on the operator’s site', bus: 'Live timetables from Transitous. Fares are on the operator’s site', stay: status.serpapi ? 'Live rates and photos from Google Hotels' : 'Demo stays until a hotel provider key is added', attraction: `Live attractions and photos from Wikipedia${status.viator ? ', tickets from Viator' : ''}` };
+    const live = { flight: status.serpapi ? 'Live prices from Google Flights' : 'Demo fares until a flight provider key is added', train: 'Live timetables for trains and buses (FlixBus, national railways and more) from Transitous, with estimated fares', bus: 'Live bus timetables from Transitous, with estimated fares', stay: status.serpapi ? 'Live rates and photos from Google Hotels' : 'Demo stays until a hotel provider key is added', attraction: `Live attractions and photos from Wikipedia${status.viator ? ', tickets from Viator' : ''}` };
     return `${live[c]} · <a class="link" href="#preferences" data-action="s-providers">Data sources</a>`;
   }
 
@@ -227,6 +231,15 @@
     if (!shown.length) list = `<div class="card empty">${all.length ? 'No results match these filters. <button class="btn btn-sm" data-action="s-clear-filters">Clear filters</button>' : emptyReason(cat)}</div>`;
     else if (cat === 'stay') list = `<div class="cards res-cards">${shown.map(stayCard).join('')}</div>`;
     else if (cat === 'attraction') list = `<div class="cards res-cards">${shown.map(attrCard).join('')}</div>`;
+    else if (shown.some((r) => r.dir === 'ret')) {
+      const part = (dir, label) => {
+        const rows = shown.filter((r) => (r.dir || 'out') === dir);
+        const p = (rows[0] && rows[0].params) || {};
+        return `<h3 class="dir-h">${label} <span class="muted">${h().esc(cityOf(p.from || ''))} → ${h().esc(cityOf(p.to || ''))}${p.date ? ' · ' + h().fdw(p.date) : ''}</span></h3>`
+          + (rows.length ? `<div class="card res-list">${rows.map(transportRow).join('')}</div>` : '<div class="card empty">Nothing matches for this day.</div>');
+      };
+      list = part('out', 'Outbound') + part('ret', 'Return');
+    }
     else list = `<div class="card res-list">${shown.map(transportRow).join('')}</div>`;
     return `<div class="search-body">${filtersHTML(cat, all)}<div class="res-col">${warn}${demoNote}${summary}${extra}${list}${attribution(cat)}</div></div>`;
   }
@@ -350,7 +363,7 @@
     const esc = h().esc;
     const shift = dayShift(r.depLocal, r.arrLocal);
     const stopsTxt = r.transfers === 0 ? (r.cat === 'flight' ? 'Nonstop' : 'Direct') : `${r.transfers} ${r.cat === 'flight' ? 'stop' : 'transfer'}${r.transfers > 1 ? 's' : ''}`;
-    const icon = r.cat === 'flight' ? 'plane' : r.cat === 'bus' ? 'bus' : 'train';
+    const icon = r.cat === 'flight' ? 'plane' : r.vehicle === 'bus' || (!r.vehicle && r.cat === 'bus') ? 'bus' : 'train';
     const logo = r.operatorLogo ? `<img class="op-logo" src="${esc(r.operatorLogo)}" alt="" loading="lazy">` : `<span class="op-ic">${h().icon(r.mixed ? 'train' : icon)}</span>`;
     const open = !!R.open[r.id];
     const legs = r.legs && r.legs.length ? `<button class="link legs-btn" data-action="s-legs" data-rid="${esc(r.id)}" aria-expanded="${open}">${open ? 'Hide' : 'Show'} journey details</button>
@@ -363,10 +376,10 @@
         <div class="tcol"><b>${timeOf(r.arrLocal)}${shift ? `<sup>+${shift}</sup>` : ''}</b><small title="${esc(r.to)}">${esc(r.to)}</small></div>
       </div>
       <div class="res-price">
-        ${r.price != null ? `<b>${h().money(r.price)}</b><small class="muted">${esc(r.priceNote)}</small>` : `<span class="no-fare">${esc(r.priceNote)}</span>`}
-        <div class="row res-tags">${modePill(r)}${r.baggage ? `<span class="pill neutral" title="${esc(r.baggage)}">${h().icon('bag')}${/carry-on|included/i.test(r.baggage) ? 'Bag incl.' : 'Bag info'}</span>` : ''}</div>
+        ${r.priceEst ? `<b class="est" title="A typical fare range for this kind of service and distance, not a live price. Check the operator or Omio for the real fare.">~${h().money(r.price)}–${h().money(r.priceHi)}</b><small class="muted">${esc(r.priceNote)}</small>` : r.price != null ? `<b>${h().money(r.price)}</b><small class="muted">${esc(r.priceNote)}</small>` : `<span class="no-fare">${esc(r.priceNote)}</span>`}
+        <div class="row res-tags">${modePill(r)}${r.priceEst ? '<span class="pill neutral" title="Estimated from distance and type of service">Estimate</span>' : ''}${r.baggage ? `<span class="pill neutral" title="${esc(r.baggage)}">${h().icon('bag')}${/carry-on|included/i.test(r.baggage) ? 'Bag incl.' : 'Bag info'}</span>` : ''}</div>
       </div>
-      <div class="res-actions">${trackBtn(r)}${bookBtn(r, r.bookLabel && r.bookLabel !== 'Demo only' ? r.bookLabel.replace(/ website$/, '') : 'Book')}</div>
+      <div class="res-actions">${trackBtn(r)}${bookBtn(r, r.bookLabel && r.bookLabel !== 'Demo only' ? r.bookLabel.replace(/ website$/, '') : 'Book')}${r.compareUrl ? `<a class="btn btn-sm" href="${esc(r.compareUrl)}" target="_blank" rel="noopener" title="See real fares from every operator on Omio">Compare fares ${h().icon('external')}</a>` : ''}</div>
       ${legs || r.baggage ? `<div class="res-foot">${r.baggage ? `<span class="muted">${esc(r.baggage)}</span>` : ''}${legs}</div>` : ''}
       ${r.multi ? mcPanel(r) : ''}
     </article>`;
@@ -503,7 +516,7 @@
   function attribution(cat) {
     const used = new Set(R.runs.filter((r) => r.ok).map((r) => r.provider));
     const parts = [];
-    if (used.has('transitous')) parts.push('Timetables: <a class="link" href="https://transitous.org/sources/" target="_blank" rel="noopener">Transitous and its data sources</a>, © OpenStreetMap contributors. Times are scheduled; check the operator before you travel.');
+    if (used.has('transitous')) parts.push('Timetables: <a class="link" href="https://transitous.org/sources/" target="_blank" rel="noopener">Transitous and its data sources</a>, © OpenStreetMap contributors. Times are scheduled; check the operator before you travel. Fares are estimates from distance and type of service (low-cost operators like FlixBus and RegioJet, national railways, regional trains), not live prices: use Compare fares or the operator’s site for the real fare.');
     if (used.has('wikipedia')) parts.push('Attractions and photos: Wikipedia and Wikimedia Commons (each photo keeps its own licence); official websites from Wikidata.');
     if (used.has('serpapi-flights') || used.has('serpapi-hotels')) parts.push('Prices: Google Flights and Google Hotels through SerpApi. Prices can change before you book.');
     if (used.has('viator')) parts.push('Tickets and tours: Viator.');
@@ -530,10 +543,10 @@
   /* ---------- track sheet ---------- */
   function track(r) {
     const H = h(), esc = H.esc, s = st();
-    const q = s.q[r.cat];
+    const q = r.dir ? Object.assign({}, s.q[r.cat], r.params, { trip: 'one', ret: null }) : s.q[r.cat];
     const isAttr = r.cat === 'attraction';
     const unit = r.cat === 'stay' ? ' / night' : isAttr ? ' / person' : ' / traveller';
-    const p = r.price;
+    const p = r.priceEst ? null : r.price;
     const trip = H.S.trips.find((t) => { const d = q.date || q.checkIn; return d && d >= H.addDays(t.from, -3) && d <= t.to; });
     const tripOpts = `<option value="">No trip</option>${H.S.trips.map((x) => `<option value="${esc(x.id)}" ${trip && trip.id === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}<option value="__new">New trip…</option>`;
     const summary = isAttr ? `<b>${esc(r.title)}</b><span class="muted">${esc(r.location || '')}</span>`
@@ -572,7 +585,7 @@
         }
         if (opts.target && opts.maxPrice && opts.maxPrice < opts.target) return err('The maximum should be at or above the target.');
         if (opts.trip === '__new') opts.trip = H.newTripFor(r, q);
-        const t = H.createFromResult(r, q, opts, R.meta);
+        const t = H.createFromResult(r.priceEst ? Object.assign({}, r, { price: null }) : r, q, opts, R.meta);
         H.closeSheet();
         H.toast(`Tracking ${t.short || t.name}.`, 'Open', () => { location.hash = 'tracker-' + t.id; });
         paint();
@@ -581,7 +594,7 @@
   }
   function monitorNote(r) {
     if (r.mode === 'demo') return 'Demo: use “Simulate price check” on the tracker to see how alerts work.';
-    if (r.provider === 'transitous') return 'Checks once a day that this connection still runs. Log fares yourself to build price history.';
+    if (r.provider === 'transitous') return 'Checks once a day that this connection still runs. Fares shown in search are estimates, so log the real fare yourself to build price history.';
     if (r.provider === 'wikipedia') return 'Reminds you about these dates. No live ticket feed exists for this attraction.';
     if (r.multi) return `Off by default. Turn on to re-check Google's lowest whole-trip price starting with your first flight every ${h().S.prefs.providerEvery} hours (1 search each).`;
     return `Off by default for flights and stays. Turn on to re-check ${Providers.byId(r.provider).name.replace(/ via SerpApi$/, '')} every ${h().S.prefs.providerEvery} hours while Tyler’s Travel is open.`;
@@ -612,7 +625,7 @@
     const s = st(), d = a.dataset;
     switch (d.action) {
       case 's-cat': readForm(); s.cat = d.cat; h().save(); h().render(true); if (R.cat !== s.cat) R.state = 'idle'; return true;
-      case 's-trip': readForm(); s.q.flight.trip = d.trip; h().save(); h().render(true); return true;
+      case 's-trip': { readForm(); const q = s.q[s.cat]; q.trip = d.trip; if (d.trip === 'round' && (!q.ret || q.ret < q.date)) q.ret = addDays(q.date, 7); h().save(); h().render(true); return true; }
       case 's-leg-add': {
         readForm(); const L = s.q.flight.legs, last = L[L.length - 1];
         L.push({ from: last.to, to: '', date: last.date ? addDays(last.date, 4) : '' });

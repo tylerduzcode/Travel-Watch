@@ -65,7 +65,7 @@
 
   /* ---------- Transitous (trains and buses: live timetables, no fares) ---------- */
   const OPERATOR_NAMES = [
-    [/^Ceske Drahy$/i, 'České dráhy'], [/^OEBB.*/i, 'ÖBB'], [/^FlixBus.*/i, 'FlixBus'], [/^M[ÁA]V.*/i, 'MÁV'],
+    [/^Ceske Drahy$/i, 'České dráhy'], [/^OEBB.*/i, 'ÖBB'], [/^Österreichische Bundesbahnen/i, 'ÖBB'], [/^FlixBus.*/i, 'FlixBus'], [/^M[ÁA]V.*/i, 'MÁV'],
     [/^DB Fernverkehr.*/i, 'Deutsche Bahn'], [/^RegioJet.*/i, 'RegioJet'], [/^SNCF.*/i, 'SNCF'], [/^Trenitalia.*/i, 'Trenitalia'],
   ];
   const cleanOp = (n) => { const s = String(n || '').trim(); const hit = OPERATOR_NAMES.find(([re]) => re.test(s)); return hit ? hit[1] : s.replace(/\s*\(Data from:.*\)$/, ''); };
@@ -93,47 +93,97 @@
     });
   }
 
+  // Rough fare ranges in USD, by type of service. No free API publishes European train and bus fares,
+  // so these are clearly labelled estimates; the real fare is on the operator's site or Omio.
+  const LOWCOST = /flix|regiojet|leo ?express|westbahn|arriva|blablacar|ouigo|iryo|avlo|italo|alsa|eurolines|student agency|nightjet/i;
+  const kmBetween = (p, q) => {
+    if (!p || !q || p.lat == null || q.lat == null) return 0;
+    const r = Math.PI / 180, dLat = (q.lat - p.lat) * r, dLon = (q.lon - p.lon) * r;
+    const x = Math.sin(dLat / 2) ** 2 + Math.cos(p.lat * r) * Math.cos(q.lat * r) * Math.sin(dLon / 2) ** 2;
+    return 12742 * Math.asin(Math.sqrt(x));
+  };
+  function fareEstimate(legs) {
+    let lo = 0, hi = 0;
+    for (const l of legs) {
+      const km = kmBetween(l.from, l.to) * 1.25; // tracks and roads are longer than a straight line
+      const op = String(l.agencyName || '');
+      if (/NIGHT_RAIL/.test(l.mode)) { lo += 30 + km * 0.03; hi += 90 + km * 0.12; }
+      else if (LOWCOST.test(op) || l.mode === 'COACH') { lo += Math.max(7, 3 + km * 0.03); hi += 8 + km * 0.09; }
+      else if (/HIGHSPEED|LONG_DISTANCE/.test(l.mode)) { lo += Math.max(10, 5 + km * 0.045); hi += 10 + km * 0.22; }
+      else { lo += 2 + km * 0.11; hi += 4 + km * 0.17; } // regional trains and buses: fixed fares, no advance deals
+    }
+    const round = (n) => Math.max(5, Math.round(n / 5) * 5 || 5);
+    return { lo: round(lo), hi: Math.max(round(lo) + 5, round(hi)) };
+  }
+  const slug = (t) => String(t || '').split(',')[0].normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const omioUrl = (kind, from, to) => `https://www.omio.com/${kind === 'bus' ? 'buses' : 'trains'}/${slug(from)}/${slug(to)}`;
+
+  async function planDay(from, to, date, modes) {
+    const url = `${TRANSITOUS}/v5/plan?` + new URLSearchParams({
+      fromPlace: `${from.lat},${from.lon}`, toPlace: `${to.lat},${to.lon}`, time: `${date}T03:00:00Z`,
+      numItineraries: '14', searchWindow: '64800', transitModes: modes, directModes: 'WALK', maxPreTransitTime: '1500', maxPostTransitTime: '1500',
+    });
+    const j = await getJSON(url);
+    return j.itineraries || [];
+  }
+
   const transitous = {
     id: 'transitous', name: 'Transitous', mode: 'live', cats: ['train', 'bus'], needsKey: false,
-    covers: 'Train and bus timetables across Europe and beyond (schedules, operators, transfers). No fares.',
+    covers: 'Train and bus timetables across Europe and beyond (schedules, operators such as FlixBus, RegioJet and national railways, transfers). Fares shown are estimates.',
     cost: 'Free, run by volunteers for open-source, non-commercial apps. About 720 journey searches a day is the stated limit for heavy use.',
     url: 'https://transitous.org/api/', attribution: 'https://transitous.org/sources/',
+    // Trains tab: trains and long-distance buses side by side. Buses tab: buses only.
+    // Round trips search the return day the other way round too.
     async search(cat, q) {
       const [a, b] = await Promise.all([geocode(q.from), geocode(q.to)]);
-      const modes = cat === 'bus' ? 'COACH,BUS,SUBWAY,TRAM' : 'RAIL,SUBWAY,TRAM,BUS';
-      const url = `${TRANSITOUS}/v5/plan?` + new URLSearchParams({
-        fromPlace: `${a.lat},${a.lon}`, toPlace: `${b.lat},${b.lon}`, time: `${q.date}T03:00:00Z`,
-        numItineraries: '14', searchWindow: '64800', transitModes: modes, directModes: 'WALK', maxPreTransitTime: '1500', maxPostTransitTime: '1500',
-      });
-      const j = await getJSON(url);
+      const dirs = [{ dir: 'out', a, b, date: q.date, from: q.from, to: q.to }];
+      if (q.trip === 'round' && q.ret) dirs.push({ dir: 'ret', a: b, b: a, date: q.ret, from: q.to, to: q.from });
+      const modeSets = cat === 'bus' ? ['COACH,BUS,SUBWAY,TRAM'] : ['RAIL,SUBWAY,TRAM,BUS', 'COACH,BUS,SUBWAY,TRAM'];
+      // Transitous refuses bursts of requests, so ask two at a time and retry a refused one once.
+      const tasks = dirs.flatMap((d) => modeSets.map((m) => async () => {
+        try { return { d, its: await planDay(d.a, d.b, d.date, m) }; }
+        catch (e) { await new Promise((r) => setTimeout(r, 1500)); return { d, its: await planDay(d.a, d.b, d.date, m) }; }
+      }));
+      const jobs = [];
+      let lastErr = null;
+      for (let i = 0; i < tasks.length; i += 2) {
+        for (const r of await Promise.allSettled(tasks.slice(i, i + 2).map((t) => t()))) {
+          if (r.status === 'fulfilled') jobs.push(r.value); else lastErr = r.reason;
+        }
+      }
+      if (!jobs.length && lastErr) throw lastErr;
       const seen = new Set();
       const results = [];
-      for (const it of j.itineraries || []) {
-        const legs = mainLegs(it);
-        if (!legs.length) continue;
-        const first = legs[0], last = legs[legs.length - 1];
-        const isBus = legs.some((l) => l.mode === 'COACH' || l.mode === 'BUS');
-        const isRail = legs.some((l) => RAILISH.test(l.mode));
-        if (cat === 'bus' && isRail) continue;
-        if (cat === 'train' && !isRail) continue;
-        if (toLocal(first.startTime, first.from.tz || a.tz).slice(0, 10) !== q.date) continue;
-        const sig = legs.map((l) => (l.tripShortName || l.routeShortName || l.mode) + '@' + l.startTime).join('>');
-        if (seen.has(sig)) continue;
-        seen.add(sig);
-        const ops = [...new Set(legs.map((l) => cleanOp(l.agencyName)).filter(Boolean))];
-        const durMin = Math.round((new Date(last.endTime) - new Date(first.startTime)) / 6e4);
-        results.push({
-          id: 'tr-' + hash(sig).toString(36), cat, provider: 'transitous', mode: 'live',
-          title: legs.map((l) => l.tripShortName || l.routeShortName).filter(Boolean).join(' + ') || ops.join(' + '),
-          operator: ops.join(' + '), from: first.from.name, to: last.to.name,
-          dep: first.startTime, arr: last.endTime,
-          depLocal: toLocal(first.startTime, first.from.tz || a.tz), arrLocal: toLocal(last.endTime, last.to.tz || b.tz),
-          durMin, transfers: legs.length - 1, mixed: isBus && isRail,
-          legs: legs.map((l) => ({ mode: l.mode, operator: cleanOp(l.agencyName), line: l.tripShortName || l.routeShortName || '', from: l.from.name, to: l.to.name, dep: toLocal(l.startTime, l.from.tz), arr: toLocal(l.endTime, l.to.tz) })),
-          price: null, priceNote: 'Fare on operator site',
-          bookUrl: first.agencyUrl || null, bookLabel: ops[0] ? `${ops[0]} website` : 'Operator website',
-          matchKey: sig, params: { from: q.from, to: q.to, date: q.date },
-        });
+      for (const { d, its } of jobs) {
+        for (const it of its) {
+          const legs = mainLegs(it);
+          if (!legs.length) continue;
+          const first = legs[0], last = legs[legs.length - 1];
+          const isBus = legs.some((l) => l.mode === 'COACH' || l.mode === 'BUS');
+          const isRail = legs.some((l) => RAILISH.test(l.mode));
+          if (cat === 'bus' && isRail) continue;
+          if (toLocal(first.startTime, first.from.tz || d.a.tz).slice(0, 10) !== d.date) continue;
+          const sig = legs.map((l) => (l.tripShortName || l.routeShortName || l.mode) + '@' + l.startTime).join('>');
+          if (seen.has(sig)) continue;
+          seen.add(sig);
+          const ops = [...new Set(legs.map((l) => cleanOp(l.agencyName)).filter(Boolean))];
+          const durMin = Math.round((new Date(last.endTime) - new Date(first.startTime)) / 6e4);
+          const vehicle = isBus && isRail ? 'mixed' : isRail ? 'train' : 'bus';
+          const est = fareEstimate(legs);
+          results.push({
+            id: 'tr-' + hash(sig).toString(36), cat, dir: d.dir, vehicle, provider: 'transitous', mode: 'live',
+            title: legs.map((l) => l.tripShortName || l.routeShortName).filter(Boolean).join(' + ') || ops.join(' + '),
+            operator: ops.join(' + '), from: first.from.name, to: last.to.name,
+            dep: first.startTime, arr: last.endTime,
+            depLocal: toLocal(first.startTime, first.from.tz || d.a.tz), arrLocal: toLocal(last.endTime, last.to.tz || d.b.tz),
+            durMin, transfers: legs.length - 1, mixed: isBus && isRail,
+            legs: legs.map((l) => ({ mode: l.mode, operator: cleanOp(l.agencyName), line: l.tripShortName || l.routeShortName || '', from: l.from.name, to: l.to.name, dep: toLocal(l.startTime, l.from.tz), arr: toLocal(l.endTime, l.to.tz) })),
+            price: est.lo, priceHi: est.hi, priceEst: true, priceNote: 'Estimated fare, per traveller',
+            bookUrl: first.agencyUrl || null, bookLabel: ops[0] ? `${ops[0]} website` : 'Operator website',
+            compareUrl: omioUrl(vehicle === 'bus' ? 'bus' : 'train', d.a.name || d.from, d.b.name || d.to),
+            matchKey: sig, params: { from: d.from, to: d.to, date: d.date },
+          });
+        }
       }
       results.sort((x, y) => x.depLocal.localeCompare(y.depLocal));
       return { results, meta: { fromName: a.name, toName: b.name } };
@@ -495,7 +545,8 @@
     const p = byId(src.provider);
     if (!p || !p.search) throw new Error('This provider cannot be re-checked.');
     const out = await p.search(src.cat, src.params);
-    return out.results.find((x) => x.matchKey === src.matchKey) || null;
+    const hit = out.results.find((x) => x.matchKey === src.matchKey) || null;
+    return hit && hit.priceEst ? Object.assign({}, hit, { price: null }) : hit;
   }
 
   // Multi-city: options for the flight after r. Live providers use one search per call.
