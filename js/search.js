@@ -475,7 +475,7 @@
         <div>${summary}<div class="row" style="margin-top:4px">${p != null ? `<b>${H.money(p)}</b><span class="muted">${esc(r.priceNote)}</span>` : ''}${modePill(r)}</div></div></div>
       <form id="trackform" class="stack-v" style="gap:12px" novalidate>${priceBlock}
         <div class="pref-rows card">
-          <div class="pref-row"><div class="txt"><b>Automatic monitoring</b><span>${monitorNote(r)}</span></div><label class="switch"><input type="checkbox" name="monitoring" checked aria-label="Automatic monitoring"><span class="track"></span></label></div>
+          <div class="pref-row"><div class="txt"><b>Automatic monitoring</b><span>${monitorNote(r)}</span></div><label class="switch"><input type="checkbox" name="monitoring" ${monitorDefault(r) ? 'checked' : ''} aria-label="Automatic monitoring"><span class="track"></span></label></div>
           <div class="pref-row"><div class="txt"><b>Phone notifications</b><span>${H.S.prefs.ntfyTopic ? 'Sent through ntfy.' : 'Set up ntfy in Settings to get pushes; alerts are listed here either way.'}</span></div><label class="switch"><input type="checkbox" name="notify" checked aria-label="Phone notifications"><span class="track"></span></label></div>
         </div>
         <label class="field"><span>Add to trip</span><select name="trip">${tripOpts}</select></label>
@@ -505,8 +505,10 @@
     if (r.mode === 'demo') return 'Demo: use “Simulate price check” on the tracker to see how alerts work.';
     if (r.provider === 'transitous') return 'Checks once a day that this connection still runs. Log fares yourself to build price history.';
     if (r.provider === 'wikipedia') return 'Reminds you about these dates. No live ticket feed exists for this attraction.';
-    return `Re-checks ${Providers.byId(r.provider).name.replace(/ via SerpApi$/, '')} every ${h().S.prefs.providerEvery} hours while TravelWatch is open.`;
+    return `Off by default for flights and stays. Turn on to re-check ${Providers.byId(r.provider).name.replace(/ via SerpApi$/, '')} every ${h().S.prefs.providerEvery} hours while TravelWatch is open.`;
   }
+  // Live flights and stays use paid provider searches, so they start unmonitored until you turn it on.
+  const monitorDefault = (r) => !(r.mode !== 'demo' && (r.cat === 'flight' || r.cat === 'stay'));
 
   /* ---------- events ---------- */
   function readForm() {

@@ -31,7 +31,7 @@ real services. The Travelpayouts and Viator adapters were tested against their d
 
 ### Monitoring and quota
 
-Open trackers are re-checked every 15 minutes while TravelWatch is open. Keyed providers are only called again
+SerpApi is only used when you click Search, Refresh or **Check now**, or for a flight or stay where you turned **Automatic monitoring** on. Monitoring is off by default for flights and stays. Other monitored trackers are re-checked every 15 minutes while TravelWatch is open. Keyed providers are only called again
 after **Settings → Checking → Re-check tracked prices every** (default 6 hours), so ten tracked flights cost about 40 SerpApi
 searches a day. Raise the interval if you are on the free plan.
 

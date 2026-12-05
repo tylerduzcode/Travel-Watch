@@ -1427,6 +1427,12 @@
   };
 
   /* ---------- start ---------- */
+  // One time: flights and stays tracked before monitoring became opt-in stop re-checking SerpApi until turned back on.
+  if (!S.prefs.serpOptIn) {
+    S.trackers.forEach((t) => { if (!t.demo && t.src && /^serpapi-/.test(t.src.provider)) t.monitoring = false; });
+    S.prefs.serpOptIn = true;
+    save();
+  }
   render();
   checkSagrada(false);
   schedule();
