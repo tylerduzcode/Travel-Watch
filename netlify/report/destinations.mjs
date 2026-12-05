@@ -2,15 +2,20 @@
 // Chosen for trips that work without a car: rail or bus there, then walking and local transit,
 // with history, architecture, scenery and culture rather than resorts or nightlife.
 //
-// train: Korail stations for the TAGO train API ({ city: TAGO city code, names: station names to match }).
-// bus:   express bus terminals for the TAGO express bus API (names to match, Seoul terminals tried in order).
+// train: Korail stations for ODsay ({ names: station names to match, from: the Seoul station trains leave from }).
+// bus:   express bus terminal names to match in ODsay (Seoul terminals in SEOUL.bus are tried in order).
 // flight: IATA codes. from is the Seoul side (SEL covers Gimpo and Incheon for cached fares; serp is the
 //         airport passed to Google Flights when a live search is needed).
 // interest: 1–5, how well the place matches the report's priorities (history, architecture, scenery, culture).
 
 export const SEOUL = {
-  train: [{ city: 11, names: ['서울'] }, { city: 11, names: ['용산'] }, { city: 11, names: ['청량리'] }],
-  bus: ['서울경부', '센트럴시티(서울)', '동서울'],
+  bus: [{ id: 4000057, name: '서울고속버스터미널' }, { id: 4000022, name: '서울남부터미널' }],
+};
+// ODsay IDs already confirmed, so the report doesn't spend calls looking them up (class:name → id).
+export const ODSAY_SEED = {
+  '3:서울': { id: 3300128, name: '서울' },
+  '3:부산': { id: 3300108, name: '부산' },
+  '4:부산종합버스터미널': { id: 4000156, name: '부산종합버스터미널' },
 };
 
 export const DESTINATIONS = [
@@ -18,7 +23,7 @@ export const DESTINATIONS = [
     id: 'busan', name: 'Busan', region: 'kr', interest: 5, suggest: '2–3 nights',
     why: 'Coastal temples (Haedong Yonggungsa), Gamcheon Culture Village, markets and harbour walks, all on the subway.',
     tags: ['scenery', 'culture', 'architecture'],
-    train: { city: 21, names: ['부산'] }, bus: ['부산'], flight: { from: 'SEL', serp: 'GMP', to: 'PUS' },
+    train: { names: ['부산'], from: '서울' }, bus: ['부산종합버스터미널', '부산'], flight: { from: 'SEL', serp: 'GMP', to: 'PUS' },
     hotel: 'hostel in Busan',
   },
   {
@@ -32,21 +37,21 @@ export const DESTINATIONS = [
     id: 'gyeongju', name: 'Gyeongju', region: 'kr', interest: 5, suggest: '2 nights',
     why: 'Former Silla capital: Bulguksa, Seokguram, royal tombs and Donggung Palace, walkable or by city bus.',
     tags: ['history', 'architecture'],
-    train: { city: 37, names: ['신경주', '경주'] }, bus: ['경주'],
+    train: { names: ['신경주', '경주'], from: '서울' }, bus: ['경주'],
     hotel: 'hostel in Gyeongju',
   },
   {
     id: 'jeonju', name: 'Jeonju', region: 'kr', interest: 5, suggest: '1–2 nights',
     why: 'Jeonju Hanok Village, Gyeonggijeon Shrine and some of Korea’s best-known food, all on foot.',
     tags: ['history', 'architecture', 'culture'],
-    train: { city: 35, names: ['전주'] }, bus: ['전주'],
+    train: { names: ['전주'], from: '용산' }, bus: ['전주'],
     hotel: 'guesthouse in Jeonju Hanok Village',
   },
   {
     id: 'gangneung', name: 'Gangneung', region: 'kr', interest: 4, suggest: '2 nights',
     why: 'East Sea beaches, Ojukheon and Gyeongpodae, plus the coffee street, reachable by KTX in about two hours.',
     tags: ['scenery', 'history'],
-    train: { city: 32, names: ['강릉'] }, bus: ['강릉'],
+    train: { names: ['강릉'], from: '서울' }, bus: ['강릉'],
     hotel: 'hostel in Gangneung',
   },
   {
@@ -60,28 +65,28 @@ export const DESTINATIONS = [
     id: 'yeosu', name: 'Yeosu', region: 'kr', interest: 4, suggest: '2 nights',
     why: 'Harbour views, Hyangiram Hermitage on a sea cliff and Odongdo island walks.',
     tags: ['scenery', 'history'],
-    train: { city: 36, names: ['여수EXPO', '여수엑스포'] }, bus: ['여수'], flight: { from: 'SEL', serp: 'GMP', to: 'RSU' },
+    train: { names: ['여수EXPO', '여수엑스포'], from: '용산' }, bus: ['여수'], flight: { from: 'SEL', serp: 'GMP', to: 'RSU' },
     hotel: 'hostel in Yeosu',
   },
   {
     id: 'suncheon', name: 'Suncheon', region: 'kr', interest: 4, suggest: '1–2 nights',
     why: 'Suncheonman Bay wetlands, the Naganeupseong folk village and Seonamsa temple.',
     tags: ['scenery', 'history'],
-    train: { city: 36, names: ['순천'] }, bus: ['순천'],
+    train: { names: ['순천'], from: '용산' }, bus: ['순천'],
     hotel: 'guesthouse in Suncheon',
   },
   {
     id: 'andong', name: 'Andong', region: 'kr', interest: 5, suggest: '2 nights',
     why: 'Hahoe Folk Village (UNESCO), Byeongsan Seowon and traditional Confucian culture.',
     tags: ['history', 'architecture', 'culture'],
-    train: { city: 37, names: ['안동'] }, bus: ['안동'],
+    train: { names: ['안동'], from: '청량리' }, bus: ['안동'],
     hotel: 'guesthouse in Andong',
   },
   {
     id: 'daegu', name: 'Daegu', region: 'kr', interest: 3, suggest: '1–2 nights',
     why: 'Modern history alleys (Cheongna Hill, Gyesan Cathedral), Seomun Market and Donghwasa temple.',
     tags: ['history', 'culture'],
-    train: { city: 22, names: ['동대구'] }, bus: ['동대구'],
+    train: { names: ['동대구'], from: '서울' }, bus: ['동대구'],
     hotel: 'hostel in Daegu',
   },
   {
@@ -95,14 +100,14 @@ export const DESTINATIONS = [
     id: 'mokpo', name: 'Mokpo', region: 'kr', interest: 3, suggest: '1–2 nights',
     why: 'Japanese-era modern history streets, Yudalsan park and the marine cable car.',
     tags: ['history', 'scenery'],
-    train: { city: 36, names: ['목포'] }, bus: ['목포'],
+    train: { names: ['목포'], from: '용산' }, bus: ['목포'],
     hotel: 'guesthouse in Mokpo',
   },
   {
     id: 'chuncheon', name: 'Chuncheon', region: 'kr', interest: 3, suggest: '1 night',
     why: 'Nami Island, Soyang River walks and lakeside cycling, close enough for a short trip.',
     tags: ['scenery', 'walking'],
-    train: { city: 32, names: ['춘천'] }, bus: ['춘천'],
+    train: { names: ['춘천'], from: '용산' }, bus: ['춘천'],
     hotel: 'guesthouse in Chuncheon',
   },
   {

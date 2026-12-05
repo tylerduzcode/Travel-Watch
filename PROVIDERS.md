@@ -47,7 +47,7 @@ searches a day. Raise the interval if you are on the free plan.
 
 The monthly report (see [REPORT.md](REPORT.md)) also uses these sources:
 
-- the public TAGO train and express bus APIs from data.go.kr (`DATA_GO_KR_KEY`, free);
+- ODsay for Korean train and express bus timetables and fares (`ODSAY_API_KEY`, free, 30 calls a day);
 - Frankfurter exchange rates (free, no key);
 - Resend for the email (`RESEND_API_KEY`).
 

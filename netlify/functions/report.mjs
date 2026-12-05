@@ -42,8 +42,8 @@ export default async (req) => {
       const job = await st.get('job');
       return json({
         config: cfg, defaults: DEFAULT_CONFIG, nextRun: nextRun(cfg, reports), reports,
-        keys: { serpapi: !!env('SERPAPI_KEY'), tago: !!env('DATA_GO_KR_KEY'), travelpayouts: !!env('TRAVELPAYOUTS_TOKEN'), resend: !!env('RESEND_API_KEY'), email: mask(env('REPORT_EMAIL')), admin: !!env('REPORT_ADMIN_TOKEN') },
-        job: job ? { month: job.month, preview: job.preview, phase: job.phase, createdAt: job.createdAt, finishedAt: job.finishedAt || null, serpUsed: job.serpUsed, budget: job.budget,
+        keys: { serpapi: !!env('SERPAPI_KEY'), odsay: !!env('ODSAY_API_KEY'), travelpayouts: !!env('TRAVELPAYOUTS_TOKEN'), resend: !!env('RESEND_API_KEY'), email: mask(env('REPORT_EMAIL')), admin: !!env('REPORT_ADMIN_TOKEN') },
+        job: job ? { month: job.month, preview: job.preview, phase: job.phase, createdAt: job.createdAt, finishedAt: job.finishedAt || null, waiting: job.waiting || null, serpUsed: job.serpUsed, budget: job.budget,
           tasks: { total: job.tasks.length, done: job.tasks.filter((t) => t.state !== 'todo').length } } : null,
       });
     }

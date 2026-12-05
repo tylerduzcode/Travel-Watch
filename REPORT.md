@@ -13,8 +13,8 @@ schedule, so the app does not need to be open. Settings, a preview button and pa
   nearby destinations joins them: Fukuoka, Osaka and Kyoto, Tokyo, Taipei, Hong Kong, and Sapporo and Otaru.
   The list, with why each place fits (history, architecture, scenery and culture, no car needed), is in
   `netlify/report/destinations.mjs`.
-- **Getting there:** Korail trains (KTX and regular) and express buses from the public TAGO timetable API,
-  cached flight fares from Aviasales, and a live Google Flights search only where flying is the only option
+- **Getting there:** Korail trains (KTX and regular) and express buses from [ODsay](https://lab.odsay.com),
+  a Korean transit data service with timetables and fares. Then cached flight fares from Aviasales, and a live Google Flights search only where flying is the only option
   (Jeju and the destinations outside Korea).
 - **Staying:** the cheapest hostel, guesthouse or hanok on Google Hotels, plus a well-rated alternative.
 - **Food, local transport and sights:** budget meals and local buses or trains per day, the main sights with
@@ -78,7 +78,8 @@ report from saved prices and free sources only. It uses no searches and sends no
 | Variable | What it is |
 |---|---|
 | `SERPAPI_KEY` | Already used by the app. Hostel prices and the few live flight searches. |
-| `DATA_GO_KR_KEY` | Free key from data.go.kr. Apply for the TAGO train info (15098552) and express bus info (15098522) APIs, and use the **Decoding** key. |
+| `ODSAY_API_KEY` | Free key from ODsay LAB (lab.odsay.com, sign-up by email; the Basic plan allows 30 calls a day). Register the application with platform **URI** and the site's domain without `https://`, for example `travel-watch.netlify.app`. |
+| `ODSAY_REFERER` | Optional. The site address sent with ODsay requests; defaults to `https://travel-watch.netlify.app/`. Change it if the site moves. |
 | `TRAVELPAYOUTS_TOKEN` | Optional, free. Cached flight fares, which save searches. |
 | `RESEND_API_KEY` | Free Resend account (100 emails a day). The default sender, `onboarding@resend.dev`, only delivers to the email address the Resend account was created with, so create the account with the address in `REPORT_EMAIL`. |
 | `REPORT_EMAIL` | The address the report goes to. Several addresses can be separated by commas. Set it here, not in the code. |
@@ -91,8 +92,13 @@ git-ignored and never served.
 
 ## Known limits
 
-- The TAGO field names are read defensively, because they haven't been checked against a live key yet. If a
-  train or bus fare can't be read, the report still shows the timetable, marked **Timetable only**, with a
-  link to Korail or Kobus.
+- ODsay's free plan allows 30 calls a day. The report uses at most 28 a day (Korea time), and lookups that
+  don't fit continue the next day. The first report also looks up each station once, so it takes about two
+  days; later months need about 23 calls and normally finish on report day.
+- Train fares are the standard weekend fare from the current timetable, using the cheapest train. The fastest
+  train and its fare are noted beside it. Korail discounts are not included. If a route has no fare, the
+  report shows the timetable, marked **Timetable only**, with a link to Korail or Kobus.
+- Korean data.go.kr keys need a Korean phone number for identity verification, which is why the report uses
+  ODsay.
 - The guide figures are typical budget amounts, not quotes. Review `GUIDE` in `destinations.mjs` now and then.
   `GUIDE_REVIEWED` records when it was last reviewed.

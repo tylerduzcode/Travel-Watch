@@ -892,9 +892,9 @@
       <div class="stack-v" style="gap:14px">
         <div class="card pref-rows">
           ${row('Status', c.enabled ? (rep.nextRun ? 'Next report ' + fd(rep.nextRun, { month: 'short', day: 'numeric', year: 'numeric' }) + ' (Korea time)' : 'On') : 'Paused: no reports are sent', pill(c.enabled, 'On', 'Paused'))}
-          ${running ? row(`${job.preview ? 'Preview' : 'Report'} for ${monthLabel(job.month)} is running`, `${prog.phase} · ${prog.done}/${prog.total} steps · ${prog.serpUsed} searches used`, hasToken ? `<div class="row"><button class="btn btn-sm" data-action="rep-continue" ${rep.running ? 'disabled' : ''}>${rep.running ? 'Working…' : 'Continue now'}</button><button class="btn btn-sm btn-danger" data-action="rep-cancel">Cancel</button></div>` : '') : ''}
+          ${running ? row(`${job.preview ? 'Preview' : 'Report'} for ${monthLabel(job.month)} is running`, `${prog.phase} · ${prog.done}/${prog.total} steps · ${prog.serpUsed} searches used${job.waiting ? ' · ' + job.waiting : ''}`, hasToken ? `<div class="row"><button class="btn btn-sm" data-action="rep-continue" ${rep.running ? 'disabled' : ''}>${rep.running ? 'Working…' : 'Continue now'}</button><button class="btn btn-sm btn-danger" data-action="rep-cancel">Cancel</button></div>` : '') : ''}
           ${row('Email to', k.email ? esc(k.email) : 'Set REPORT_EMAIL in Netlify', pill(k.resend && k.email, 'Ready', 'Not set up'))}
-          ${row('Sources', `SerpApi ${k.serpapi ? 'on' : 'off'} · Korail and express bus (data.go.kr) ${k.tago ? 'on' : 'off'} · Aviasales cached fares ${k.travelpayouts ? 'on' : 'off'}`, '')}
+          ${row('Sources', `SerpApi ${k.serpapi ? 'on' : 'off'} · Korail and express bus (ODsay) ${k.odsay ? 'on' : 'off'} · Aviasales cached fares ${k.travelpayouts ? 'on' : 'off'}`, '')}
         </div>
         <div class="card"><div class="card-b stack-v" style="gap:12px">
           <label class="field"><span>Admin token</span><div class="row" style="flex-wrap:nowrap"><input type="password" id="rep-token" value="" placeholder="${hasToken ? 'Saved in this browser' : 'REPORT_ADMIN_TOKEN from Netlify'}" autocomplete="off"><button class="btn" data-action="rep-token">${hasToken ? 'Replace' : 'Save'}</button>${hasToken ? '<button class="btn" data-action="rep-token-clear">Forget</button>' : ''}</div>

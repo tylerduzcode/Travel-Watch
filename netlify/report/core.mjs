@@ -6,12 +6,12 @@
 // look promising) → compile (rank, compare with history, save, email).
 //
 // Price labels used everywhere:
-//   live      fetched from the provider during this run (TAGO timetable fares, SerpApi)
+//   live      fetched from the provider during this run (ODsay timetable fares, SerpApi)
 //   cached    a provider's stored price (Travelpayouts), or a hostel price TravelWatch fetched in an earlier month
 //   estimate  a sum or projection (total trip cost); never presented as a fare
 //   guide     food, local transport and entry fees from TravelWatch's reviewed guide (destinations.mjs), not live
 
-import { DESTINATIONS, SEOUL, BOOKING, GUIDE, GUIDE_REVIEWED, FALLBACK_KRW_PER } from './destinations.mjs';
+import { DESTINATIONS, SEOUL, ODSAY_SEED, BOOKING, GUIDE, GUIDE_REVIEWED, FALLBACK_KRW_PER } from './destinations.mjs';
 
 export const env = (k) => (globalThis.Netlify && Netlify.env && Netlify.env.get(k)) || process.env[k] || '';
 
@@ -93,96 +93,105 @@ async function getJSON(url, opts = {}, ms = 20000) {
   } finally { clearTimeout(timer); }
 }
 
-/* ---------------- TAGO (Korean Ministry of Land open API on data.go.kr): train and express bus ---------------- */
-// Train fares: read if the API returns them (adultcharge); otherwise the timetable is shown with a Korail link.
-const TAGO = 'https://apis.data.go.kr/1613000/';
-async function tago(op, params) {
-  const key = env('DATA_GO_KR_KEY');
-  if (!key) throw new Error('DATA_GO_KR_KEY is not set');
-  const q = new URLSearchParams(Object.assign({ _type: 'json', numOfRows: '300', pageNo: '1' }, params)).toString();
-  // data.go.kr gives an "Encoding" and a "Decoding" key: an encoded key is used as is.
-  const k = /%[0-9A-F]{2}/i.test(key) ? key : encodeURIComponent(key);
-  const j = await getJSON(`${TAGO}${op}?serviceKey=${k}&${q}`);
-  const head = j.response && j.response.header;
-  if (head && head.resultCode && head.resultCode !== '00') throw new Error(`TAGO ${head.resultCode}: ${head.resultMsg}`);
-  const items = j.response && j.response.body && j.response.body.items && j.response.body.items.item;
-  return Array.isArray(items) ? items : items ? [items] : [];
+/* ---------------- ODsay (lab.odsay.com): Korean train and express bus timetables with fares ---------------- */
+// Free Basic plan: 30 calls a day. The report stays under ODSAY_DAILY_CAP calls per Korea-time day and continues
+// the next day when it runs out. Station IDs are looked up once and kept in the 'odsay-ids' store.
+// The key is registered for the site's address, so each request names it as the Referer (ODSAY_REFERER).
+const ODSAY = 'https://api.odsay.com/v1/api/';
+const ODSAY_DAILY_CAP = 28;
+class QuotaError extends Error {}
+const kstDate = () => kst().toISOString().slice(0, 10);
+async function loadQuota(st) {
+  const q = (await st.get('odsay-usage')) || {};
+  return q.day === kstDate() ? q : { day: kstDate(), used: 0 };
+}
+const quotaLeft = (q) => (q.day === kstDate() ? ODSAY_DAILY_CAP - q.used : ODSAY_DAILY_CAP);
+async function odsay(quota, op, params) {
+  const key = env('ODSAY_API_KEY');
+  if (!key) throw new Error('ODSAY_API_KEY is not set');
+  if (quota.day !== kstDate()) Object.assign(quota, { day: kstDate(), used: 0 });
+  if (quota.used >= ODSAY_DAILY_CAP) throw new QuotaError('ODsay daily limit reached');
+  quota.used++;
+  const qs = new URLSearchParams(Object.assign({ lang: '0', output: 'json' }, params, { apiKey: key }));
+  const ref = env('ODSAY_REFERER') || 'https://travel-watch.netlify.app/';
+  const j = await getJSON(`${ODSAY}${op}?${qs}`, { headers: { Referer: ref } });
+  if (j.error) {
+    const e = Array.isArray(j.error) ? j.error[0] : j.error;
+    const msg = `ODsay ${e.code || ''}: ${e.message || e.msg || 'error'}`;
+    // ODsay's own daily limit: wait for tomorrow like our cap, instead of failing the lookup.
+    if (/한도|초과|limit|exceed|quota|횟수/i.test(msg)) { quota.used = ODSAY_DAILY_CAP; throw new QuotaError(msg); }
+    throw new Error(msg);
+  }
+  return j.result || {};
 }
 const norm = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
-const pick = (o, ...ks) => { for (const k of ks) if (o[k] != null && o[k] !== '') return o[k]; return null; };
-const tagoTime = (v) => { const s = String(v || ''); return s.length >= 12 ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}T${s.slice(8, 10)}:${s.slice(10, 12)}` : null; };
-const mins = (a, b) => (a && b ? Math.round((Date.parse(b + ':00Z') - Date.parse(a + ':00Z')) / 6e4) : null);
+const hm = (s) => { const m = String(s || '').match(/^(\d+):(\d+)/); return m ? +m[1] * 60 + +m[2] : null; };
 
-async function ids(st) { return (await st.get('tago-ids')) || { stations: {}, terminals: {} }; }
-async function stationId(st, cache, city, names) {
-  const key = city + ':' + names[0];
-  if (cache.stations[key]) return cache.stations[key];
-  const list = await tago('TrainInfo/getCtyAcctoTrainSttnList', { cityCode: String(city) });
+async function ids(st) { return Object.assign({}, ODSAY_SEED, (await st.get('odsay-ids')) || {}); }
+// stationClass 3 = train station, 4 = express bus terminal. Names are tried in order; exact match first.
+async function placeId(cache, quota, cls, names) {
   for (const n of names) {
-    const hit = list.find((x) => norm(pick(x, 'nodename', 'nodeName')) === norm(n)) || list.find((x) => norm(pick(x, 'nodename', 'nodeName')).startsWith(norm(n)));
-    if (hit) { cache.stations[key] = { id: pick(hit, 'nodeid', 'nodeId'), name: pick(hit, 'nodename', 'nodeName') }; return cache.stations[key]; }
+    const k = cls + ':' + n;
+    if (cache[k] && !cache[k].none) return cache[k];
   }
-  return null;
-}
-async function terminalId(st, cache, name) {
-  if (cache.terminals[name]) return cache.terminals[name];
-  const list = await tago('ExpBusInfo/getExpBusTrminlList', { terminalNm: name });
-  const hit = list.find((x) => norm(pick(x, 'terminalNm', 'terminalnm')) === norm(name)) || list[0];
-  if (!hit) return null;
-  cache.terminals[name] = { id: pick(hit, 'terminalId', 'terminalid'), name: pick(hit, 'terminalNm', 'terminalnm') };
-  return cache.terminals[name];
+  // Search each name in turn (one call each) until a station matches; remember a miss so it isn't searched again.
+  for (const n of names) {
+    const k = cls + ':' + n;
+    if (cache[k] && cache[k].none) continue;
+    const list = (await odsay(quota, 'searchStation', { stationName: n, stationClass: String(cls) })).station || [];
+    const hit = list.find((x) => norm(x.stationName) === norm(n)) || list.find((x) => norm(x.stationName).startsWith(norm(n))) || list.find((x) => norm(x.stationName).includes(norm(n)));
+    if (hit) { cache[k] = { id: hit.stationID, name: hit.stationName }; return cache[k]; }
+    cache[k] = { none: true };
+  }
+  return { none: true };
 }
 
-// Cheapest and fastest departures for one day between two places, as one option.
-function summarize(mode, rows, link) {
-  const ok = rows.filter((r) => r.dep && r.arr);
-  if (!ok.length) return null;
-  const priced = ok.filter((r) => r.fare > 0);
-  const cheapest = priced.length ? priced.reduce((a, b) => (b.fare < a.fare ? b : a)) : null;
-  const fastest = ok.reduce((a, b) => (mins(b.dep, b.arr) < mins(a.dep, a.arr) ? b : a));
+// Train: the cheapest standard fare among that route's trains (weekend fare, since trips are on weekends).
+async function trainOption(cache, quota, dest) {
+  const from = await placeId(cache, quota, 3, [dest.train.from || '서울']);
+  const b = await placeId(cache, quota, 3, dest.train.names);
+  if (!from || from.none || !b || b.none) return [];
+  const list = (await odsay(quota, 'trainServiceTime', { startStationID: from.id, endStationID: b.id })).station || [];
+  const rows = list.map((x) => {
+    const g = (x.generalFare && (x.generalFare.weekend || x.generalFare.weekday)) || (x.fare && x.fare.general);
+    return { fare: +String(g || '').replace(/\D/g, '') || 0, grade: x.trainClass || x.railName || 'Train', dep: x.departureTime, arr: x.arrivalTime, min: hm(x.wasteTime) };
+  }).filter((r) => r.min);
+  if (!rows.length) return [];
+  const priced = rows.filter((r) => r.fare > 0);
+  const cheapest = priced.length ? priced.reduce((a, c) => (c.fare < a.fare ? c : a)) : null;
+  const fastest = rows.reduce((a, c) => (c.min < a.min ? c : a));
   const best = cheapest || fastest;
-  return {
-    mode, grade: best.grade, from: best.from, to: best.to, departures: ok.length,
+  return [{
+    mode: 'train', grade: best.grade, from: from.name, to: b.name, departures: rows.length,
     oneWay: cheapest ? cheapest.fare : null, roundTrip: cheapest ? cheapest.fare * 2 : null,
-    durationMin: mins(best.dep, best.arr), fastestMin: mins(fastest.dep, fastest.arr),
-    sample: { dep: best.dep, arr: best.arr }, label: cheapest ? 'live' : 'timetable',
-    note: cheapest ? 'Fare from the official timetable; round trip is 2 × one way.' : 'Timetable only: fare on the booking site.',
-    link, source: 'TAGO (Korea Ministry of Land)',
-  };
+    durationMin: best.min, fastestMin: fastest.min, sample: { dep: best.dep, arr: best.arr },
+    fastestGrade: fastest.grade, fastestFare: fastest.fare || null,
+    label: cheapest ? 'live' : 'timetable',
+    note: cheapest ? `Standard weekend fare from the current timetable; round trip is 2 × one way.${fastest !== best && fastest.fare ? ` Fastest: ${fastest.grade}, ${fastest.fare.toLocaleString('en-US')} won each way.` : ''}` : 'Timetable only: fare on the booking site.',
+    link: BOOKING.train, source: 'ODsay (Korean transit data)',
+  }];
 }
 
-async function trainOption(st, cache, dest, date) {
-  const opts = [];
-  for (const o of SEOUL.train) {
-    const a = await stationId(st, cache, o.city, o.names);
-    const b = await stationId(st, cache, dest.train.city, dest.train.names);
-    if (!a || !b) continue;
-    const rows = (await tago('TrainInfo/getStrtpntAlocFndTrainInfo', { depPlaceId: a.id, arrPlaceId: b.id, depPlandTime: date.replace(/-/g, '') })).map((x) => ({
-      fare: +pick(x, 'adultcharge', 'adultCharge', 'charge') || 0, grade: pick(x, 'traingradename', 'trainGradeName') || 'Train',
-      dep: tagoTime(pick(x, 'depplandtime', 'depPlandTime')), arr: tagoTime(pick(x, 'arrplandtime', 'arrPlandTime')), from: a.name, to: b.name,
-    }));
-    const s = summarize('train', rows, BOOKING.train);
-    if (s) opts.push(s);
+// Express bus: standard fare (premium if that is all there is) from the first Seoul terminal with a route.
+async function busOption(cache, quota, dest) {
+  const b = await placeId(cache, quota, 4, dest.bus);
+  if (!b || b.none) return [];
+  for (const a of SEOUL.bus) {
+    const res = (await odsay(quota, 'expressServiceTime', { startStationID: a.id, endStationID: b.id })).station || [];
+    const r = res[0];
+    if (!r) continue;
+    const fare = +r.normalFare || +r.specialFare || 0;
+    const departures = String(r.schedule || '').split(',').filter(Boolean).length + String(r.nightSchedule || '').split(',').filter(Boolean).length;
+    return [{
+      mode: 'bus', grade: +r.normalFare ? '일반' : '우등', from: r.startTerminal || a.name, to: r.destTerminal || b.name, departures,
+      oneWay: fare || null, roundTrip: fare ? fare * 2 : null, durationMin: hm(r.wasteTime),
+      premiumFare: +r.specialFare || null,
+      label: fare ? 'live' : 'timetable',
+      note: fare ? `Standard fare from the current timetable${+r.specialFare && +r.normalFare ? `; premium seats ${(+r.specialFare).toLocaleString('en-US')} won` : ''}. Round trip is 2 × one way.` : 'Timetable only: fare on the booking site.',
+      link: BOOKING.bus, source: 'ODsay (Korean transit data)',
+    }];
   }
-  return opts;
-}
-async function busOption(st, cache, dest, date) {
-  const opts = [];
-  for (const dn of dest.bus) {
-    const b = await terminalId(st, cache, dn);
-    if (!b) continue;
-    for (const sn of SEOUL.bus) {
-      const a = await terminalId(st, cache, sn);
-      if (!a) continue;
-      const rows = (await tago('ExpBusInfo/getStrtpntAlocFndExpbusInfo', { depTerminalId: a.id, arrTerminalId: b.id, depPlandTime: date.replace(/-/g, '') })).map((x) => ({
-        fare: +pick(x, 'charge', 'adultCharge', 'adultcharge') || 0, grade: pick(x, 'gradeNm', 'gradenm') || 'Express bus',
-        dep: tagoTime(pick(x, 'depPlandTime', 'depplandtime')), arr: tagoTime(pick(x, 'arrPlandTime', 'arrplandtime')), from: a.name, to: b.name,
-      }));
-      const s = summarize('bus', rows, BOOKING.bus);
-      if (s) opts.push(s);
-    }
-  }
-  return opts;
+  return [];
 }
 
 /* ---------------- flights: Travelpayouts cached fares (free), SerpApi only where flying is the only way ---------------- */
@@ -328,13 +337,18 @@ const cheapestTransport = (r) => {
 };
 
 /* ---------------- running tasks ---------------- */
-async function runTask(st, job, task, cfg, idCache) {
+async function runTask(st, job, task, cfg, idCache, quota) {
   const d = DESTINATIONS.find((x) => x.id === task.dest);
   const r = (job.results[d.id] = job.results[d.id] || { transport: [], errors: [] });
   const wk = job.weekend;
   if (task.kind === 'ground') {
-    if (d.train) { try { r.transport.push(...(await trainOption(st, idCache, d, wk.start)).map((o) => Object.assign(o, { checkedAt: new Date().toISOString() }))); } catch (e) { r.errors.push('Train: ' + e.message); } }
-    if (d.bus) { try { r.transport.push(...(await busOption(st, idCache, d, wk.start)).map((o) => Object.assign(o, { checkedAt: new Date().toISOString() }))); } catch (e) { r.errors.push('Bus: ' + e.message); } }
+    task.parts = task.parts || {};
+    for (const [part, fn, label] of [['train', trainOption, 'Train'], ['bus', busOption, 'Bus']]) {
+      if (!d[part] || task.parts[part]) continue;
+      try { task.parts[part] = (await fn(idCache, quota, d)).map((o) => Object.assign(o, { checkedAt: new Date().toISOString() })); }
+      catch (e) { if (e instanceof QuotaError) throw e; task.parts[part] = []; r.errors.push(label + ': ' + e.message); }
+    }
+    r.transport.push(...(task.parts.train || []), ...(task.parts.bus || []));
   } else if (task.kind === 'flight') {
     let f = null;
     try { f = await flightCached(d, wk); } catch (e) { r.errors.push('Cached flights: ' + e.message); }
@@ -363,25 +377,33 @@ export async function step(st, { deadlineMs = 22000 } = {}) {
   await st.set('job', job);
   const cfg = await loadConfig(st);
   const idCache = await ids(st);
+  const quota = await loadQuota(st);
   const timeLeft = () => deadlineMs - (Date.now() - t0);
 
   while (timeLeft() > 3000) {
     if (job.phase === 'transport' || job.phase === 'hotels') {
-      const todo = job.tasks.filter((t) => t.state === 'todo' && (job.phase === 'transport' ? t.kind !== 'hotel' : t.kind === 'hotel'));
+      const groundBlocked = quotaLeft(quota) <= 0;
+      const todo = job.tasks.filter((t) => t.state === 'todo' && (job.phase === 'transport' ? t.kind !== 'hotel' : t.kind === 'hotel') && !(t.kind === 'ground' && groundBlocked));
       if (!todo.length) {
+        if (job.phase === 'transport' && groundBlocked && job.tasks.some((t) => t.state === 'todo' && t.kind === 'ground')) {
+          job.waiting = 'ODsay daily limit reached; train and bus lookups continue tomorrow (Korea time)';
+          break;
+        }
         if (job.phase === 'transport') { addHotelTasks(job, cfg, (await st.get('hotel-cache')) || {}); job.phase = 'hotels'; }
         else job.phase = 'compile';
         await st.set('job', job);
         continue;
       }
       // Run up to 3 tasks at once, each limited to the time left in this run.
+      job.waiting = null;
       const batch = todo.slice(0, 3);
       await Promise.all(batch.map(async (task) => {
         task.tries++;
         try {
-          await Promise.race([runTask(st, job, task, cfg, idCache), new Promise((_, rej) => setTimeout(() => rej(new Error('timed out')), Math.max(2000, timeLeft() - 1500)))]);
+          await Promise.race([runTask(st, job, task, cfg, idCache, quota), new Promise((_, rej) => setTimeout(() => rej(new Error('timed out')), Math.max(2000, timeLeft() - 1500)))]);
           if (task.state === 'todo') task.state = 'done';
         } catch (e) {
+          if (e instanceof QuotaError) { task.tries--; return; }
           job.log.push(`${task.id}: ${e.message}`);
           if (task.tries >= 2) task.state = 'error';
         }
@@ -392,7 +414,8 @@ export async function step(st, { deadlineMs = 22000 } = {}) {
         for (const t of fresh) cache[t.dest] = job.results[t.dest].hotel;
         await st.set('hotel-cache', cache);
       }
-      await st.set('tago-ids', idCache);
+      await st.set('odsay-ids', idCache);
+      await st.set('odsay-usage', quota);
       await st.set('job', job);
     } else if (job.phase === 'compile') {
       await compile(st, job, cfg);
@@ -518,6 +541,8 @@ const EN = {
   '서울': 'Seoul', '용산': 'Yongsan', '청량리': 'Cheongnyangni', '부산': 'Busan', '신경주': 'Singyeongju', '경주': 'Gyeongju', '전주': 'Jeonju', '강릉': 'Gangneung',
   '여수EXPO': 'Yeosu Expo', '여수엑스포': 'Yeosu Expo', '여수': 'Yeosu', '순천': 'Suncheon', '안동': 'Andong', '동대구': 'Dongdaegu', '목포': 'Mokpo', '춘천': 'Chuncheon',
   '속초': 'Sokcho', '통영': 'Tongyeong', '공주': 'Gongju', '서울경부': 'Seoul Express Bus Terminal', '센트럴시티(서울)': 'Seoul Central City', '동서울': 'Dong Seoul',
+  '서울고속버스터미널': 'Seoul Express Bus Terminal', '서울남부터미널': 'Seoul Nambu Terminal', '부산종합버스터미널': 'Busan Central Bus Terminal',
+  'KTX': 'KTX', '무궁화': 'Mugunghwa (regular train)', '새마을': 'Saemaeul', 'ITX-마음': 'ITX-Maeum', '청춘': 'ITX-Cheongchun',
 };
 const en = (k) => (k && EN[k] ? `${EN[k]} <span style="color:#999">(${esc(k)})</span>` : esc(k || ''));
 // One line per transport type: the cheapest option, with the other departure points listed after it.
