@@ -40,7 +40,8 @@ what it costs, and how to add keys.
   **budget** (editable), **notifications**, and **settings** (ntfy, browser alerts, quiet hours, check frequency).
 - **Monthly trip report:** on the 1st of each month (from February 2027) a scheduled function researches
   trips from Seoul by train, express bus and flight. It covers hostels, food and sights, ranks 14–20
-  destinations and emails the best deals. Configure it in **Settings → Monthly trip report**; see [REPORT.md](REPORT.md).
+  destinations and emails the best deals. From July 2027 it switches to one- and two-week vacations from
+  Minneapolis across the Americas, cheapest first, leaving out places already visited. Configure it in **Settings → Monthly trip report**; see [REPORT.md](REPORT.md).
 - Works on desktop and phones, with bottom tabs and a quick strip of active trackers on mobile. Supports light and dark themes.
 
 ## Push notifications (ntfy)

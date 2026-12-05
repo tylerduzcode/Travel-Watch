@@ -23,6 +23,44 @@ schedule, so the app does not need to be open. Settings, a preview button and pa
   to the trip total. Fees marked "check on site" are not included in the total.
 - **Not covered:** ferries, because no ferry operator offers a price feed.
 
+## From Minneapolis (from July 2027)
+
+From the month in **Trips from Minneapolis from** (default July 2027), the report plans vacations from
+Minneapolis instead of Seoul. Before that month it keeps planning Seoul weekend trips.
+
+- **Trip length:** each destination is priced for one week (7 nights, leaving on a Saturday) with a two-week total
+  beside it.
+- **Where:** 28 destinations: Washington, D.C., Boston, Philadelphia, New Orleans, Charleston and Savannah, Seattle,
+  Portland, San Diego, Honolulu and Miami; Montréal, Québec City, Vancouver and Toronto; Mexico City, Oaxaca,
+  Mérida, Guadalajara, Antigua (Guatemala), Costa Rica and Panama City; Cartagena, Medellín, Lima and Cusco, Quito,
+  Buenos Aires, Santiago and Rio de Janeiro.
+- **Places already visited are left out:** San Francisco, Los Angeles, New York City, Puerto Rico, South Dakota,
+  Chicago, Wisconsin, Iowa and most of the Midwest (`VISITED` in `destinations.mjs`).
+- **Cheapest first:** the best-deals table is sorted by the one-week total. The overall recommendation weighs cost
+  at 70%, fit with your interests at 20% and flight time at 10%.
+- **Prices are in US dollars.** Report day follows Minneapolis time.
+- **Flights:** Travelpayouts' cached fares first. Few travellers search from Minneapolis, so most destinations
+  need a Google Flights search. Each live fare is saved, and a later month reuses it, marked **Cached** with its
+  age, when the search budget runs out.
+- **Hostels:** only the cheapest destinations (**Promising destinations to refresh**, default 6) get a live hostel
+  search. The others use the guide's typical budget night, marked **Guide estimate**.
+- **Searches:** about 25–30 per report (most flights plus six hostels), within the 30-search default.
+- **Not covered:** driving, Amtrak and intercity buses, which have no free price feed.
+
+## Booking links
+
+Every destination in the email has a **Book** row for the dates that were priced:
+
+- **Getting there:** Google Flights for those dates, the website of the airline with the cheapest fare, and
+  Delta (the main airline at Minneapolis; Korean Air for Seoul). Korail and Kobus for trains and buses in Korea.
+- **Stay:** Booking.com, Airbnb and Google Hotels.
+- **Rental car:** only where one helps, with the reason and a Kayak search at the arrival airport (`CAR` in
+  `destinations.mjs`). Everywhere else the trip works on foot, transit, buses and tours.
+- **Book ahead:** sights that sell out or need timed tickets, with the official ticket site and how far ahead to
+  book (`ADVANCE` in `destinations.mjs`). Examples are the Washington Monument, Pearl Harbor, Diamond Head,
+  Hanauma Bay, the Frida Kahlo Museum and Machu Picchu. The book-ahead sites for the five best deals are also
+  listed together under the overall recommendation.
+
 ## The email
 
 - **A. Best deals:** the five best destinations, with transport, the nightly price, food and sights, and the total.

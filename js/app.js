@@ -877,7 +877,7 @@
   }
   const monthLabel = (m) => new Date(m + '-15T12:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
   function reportSection() {
-    const head = `<div><h2>Monthly trip report</h2><p>On report day TravelWatch researches trips from Seoul (trains, express buses, flights, hostels, plus guide figures for food and sights), ranks them and emails a summary. It runs on Netlify on its own; the app does not need to be open.</p></div>`;
+    const head = `<div><h2>Monthly trip report</h2><p>On report day TravelWatch researches trips, ranks them and emails a summary: weekend trips from Seoul (trains, express buses, flights, hostels), then from the month you choose, week-long and two-week vacations from Minneapolis (flights and hostels, cheapest first, leaving out places you have been). Food and sights come from guide figures. It runs on Netlify on its own; the app does not need to be open.</p></div>`;
     if (!rep.loaded) return `<section class="pref-section" id="report">${head}<div class="card empty">Loading…</div></section>`;
     if (!rep.ok) return `<section class="pref-section" id="report">${head}<div class="card empty">The report runs on the server, so it needs the Netlify deploy or <code>node serve.js</code>.</div></section>`;
     const c = rep.config, k = rep.keys || {}, job = rep.job;
@@ -891,7 +891,7 @@
     return `<section class="pref-section" id="report">${head}
       <div class="stack-v" style="gap:14px">
         <div class="card pref-rows">
-          ${row('Status', c.enabled ? (rep.nextRun ? 'Next report ' + fd(rep.nextRun, { month: 'short', day: 'numeric', year: 'numeric' }) + ' (Korea time)' : 'On') : 'Paused: no reports are sent', pill(c.enabled, 'On', 'Paused'))}
+          ${row('Status', c.enabled ? (rep.nextRun ? 'Next report ' + fd(rep.nextRun, { month: 'short', day: 'numeric', year: 'numeric' }) + (rep.next ? ` (${rep.next.tz}), from ${rep.next.from}` : '') : 'On') : 'Paused: no reports are sent', pill(c.enabled, 'On', 'Paused'))}
           ${running ? row(`${job.preview ? 'Preview' : 'Report'} for ${monthLabel(job.month)} is running`, `${prog.phase} · ${prog.done}/${prog.total} steps · ${prog.serpUsed} searches used${job.waiting ? ' · ' + job.waiting : ''}`, hasToken ? `<div class="row"><button class="btn btn-sm" data-action="rep-continue" ${rep.running ? 'disabled' : ''}>${rep.running ? 'Working…' : 'Continue now'}</button><button class="btn btn-sm btn-danger" data-action="rep-cancel">Cancel</button></div>` : '') : ''}
           ${row('Email to', k.email ? esc(k.email) : 'Set REPORT_EMAIL in Netlify', pill(k.resend && k.email, 'Ready', 'Not set up'))}
           ${row('Sources', `SerpApi ${k.serpapi ? 'on' : 'off'} · Korail and express bus (ODsay) ${k.odsay ? 'on' : 'off'} · Aviasales cached fares ${k.travelpayouts ? 'on' : 'off'}`, '')}
@@ -902,11 +902,12 @@
         </div></div>
         <div class="card pref-rows">
           ${row('Send monthly reports', 'Pause to stop the schedule without losing settings or history', `<label class="switch"><input type="checkbox" id="rep-enabled" ${c.enabled ? 'checked' : ''} aria-label="Send monthly reports"><span class="track"></span></label>`)}
-          ${row('Report day', 'Day of the month, Korea time', num('day', 1, 28, 'Report day'))}
+          ${row('Report day', 'Day of the month (Korea time for Seoul reports, Minneapolis time after)', num('day', 1, 28, 'Report day'))}
           ${row('First report', '', `<input type="month" id="rep-startMonth" value="${esc(c.startMonth)}" style="width:170px" aria-label="First report month">`)}
           ${row('South Korea only through', 'Nearby countries join the month after', `<input type="month" id="rep-koreaOnlyThrough" value="${esc(c.koreaOnlyThrough)}" style="width:170px" aria-label="Korea only through">`)}
           ${row('Nearby countries per month', 'Japan, Taiwan and Hong Kong destinations rotate', num('intlPerMonth', 0, 6, 'International destinations per month'))}
-          ${row('Nights per trip', 'Used for hostel totals and food', num('nights', 1, 5, 'Nights'))}
+          ${row('Nights per Seoul trip', 'Used for hostel totals and food. Minneapolis trips are priced for 7 and 14 nights.', num('nights', 1, 5, 'Nights'))}
+          ${row('Trips from Minneapolis from', 'From this month: US, Canada, Mexico, Central and South America, cheapest first', `<input type="month" id="rep-minneapolisFrom" value="${esc(c.minneapolisFrom || '')}" style="width:170px" aria-label="Minneapolis from">`)}
           ${row('SerpApi searches per report', 'Upper limit. A typical month uses 7–15 (Korea) or 20–28 (with nearby countries).', num('serpBudget', 0, 120, 'Search limit'))}
           ${row('Re-check a hostel price after', 'Days. Older cached prices are searched again.', num('hotelMaxAgeDays', 7, 180, 'Cache age'))}
           ${row('Promising destinations to refresh', 'The cheapest few get a fresh hostel price when theirs is over 20 days old', num('promising', 0, 20, 'Promising'))}
@@ -1446,7 +1447,7 @@
       case 'rep-save': {
         const config = { enabled: $('#rep-enabled').checked };
         for (const k of ['day', 'intlPerMonth', 'nights', 'serpBudget', 'hotelMaxAgeDays', 'promising']) config[k] = +$('#rep-' + k).value;
-        for (const k of ['startMonth', 'koreaOnlyThrough']) config[k] = $('#rep-' + k).value;
+        for (const k of ['startMonth', 'koreaOnlyThrough', 'minneapolisFrom']) config[k] = $('#rep-' + k).value;
         try { await repPost({ action: 'config', config }); toast('Report settings saved.'); await loadReport(); } catch (e) { toast(e.message); }
         break;
       }
