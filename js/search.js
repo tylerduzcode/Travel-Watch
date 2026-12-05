@@ -524,7 +524,7 @@
         <h3>Try a search</h3><div class="chips" style="margin-top:10px">${ex.map(([l, v]) => `<button class="chip" data-action="s-example" data-v='${h().esc(JSON.stringify(v))}'>${h().esc(l)}</button>`).join('')}</div>
         ${recent.length ? `<h3 style="margin-top:18px">Recent</h3><div class="chips" style="margin-top:10px">${recent.map((r, i) => `<button class="chip" data-action="s-recent" data-i="${s.recent.indexOf(r)}">${h().icon('back', 'i rot')}${h().esc(r.label)}</button>`).join('')}</div>` : ''}
       </section>
-      <section class="card card-b how"><h3>How it works</h3><ol><li><b>Search</b> and compare options from several sources at once.</li><li><b>Track</b> the ones you like: set a target and a maximum price.</li><li>TravelWatch <b>checks them</b> and alerts your phone when the price drops or tickets open.</li></ol></section></div>`;
+      <section class="card card-b how"><h3>How it works</h3><ol><li><b>Search</b> and compare options from several sources at once.</li><li><b>Track</b> the ones you like: set a target and a maximum price.</li><li>Tyler’s Travel <b>checks them</b> and alerts your phone when the price drops or tickets open.</li></ol></section></div>`;
   }
 
   /* ---------- track sheet ---------- */
@@ -584,7 +584,7 @@
     if (r.provider === 'transitous') return 'Checks once a day that this connection still runs. Log fares yourself to build price history.';
     if (r.provider === 'wikipedia') return 'Reminds you about these dates. No live ticket feed exists for this attraction.';
     if (r.multi) return `Off by default. Turn on to re-check Google's lowest whole-trip price starting with your first flight every ${h().S.prefs.providerEvery} hours (1 search each).`;
-    return `Off by default for flights and stays. Turn on to re-check ${Providers.byId(r.provider).name.replace(/ via SerpApi$/, '')} every ${h().S.prefs.providerEvery} hours while TravelWatch is open.`;
+    return `Off by default for flights and stays. Turn on to re-check ${Providers.byId(r.provider).name.replace(/ via SerpApi$/, '')} every ${h().S.prefs.providerEvery} hours while Tyler’s Travel is open.`;
   }
   // Live flights and stays use paid provider searches, so they start unmonitored until you turn it on.
   const monitorDefault = (r) => !(r.mode !== 'demo' && (r.cat === 'flight' || r.cat === 'stay'));

@@ -442,7 +442,7 @@ async function runTask(st, job, task, cfg, idCache, quota) {
       const old = ((await st.get('flight-cache')) || {})[d.id];
       if (old && old.cur === origin.cur) {
         const days = daysBetween(old.checkedAt, new Date().toISOString());
-        f = Object.assign({}, old, { label: 'cached', reused: true, insight: null, note: `Fare TravelWatch found ${days} days ago for ${fdate(old.dates && old.dates.start)} – ${fdate(old.dates && old.dates.end)}; not searched again this month to save searches.` });
+        f = Object.assign({}, old, { label: 'cached', reused: true, insight: null, note: `Fare Tyler’s Travel found ${days} days ago for ${fdate(old.dates && old.dates.start)} – ${fdate(old.dates && old.dates.end)}; not searched again this month to save searches.` });
       }
     }
     if (f) r.transport.push(f);
@@ -632,7 +632,7 @@ async function sendEmail(report) {
     const j = await getJSON('https://api.resend.com/emails', {
       method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
       body: JSON.stringify({
-        from: env('REPORT_FROM') || 'TravelWatch <onboarding@resend.dev>', to: to.split(',').map((s) => s.trim()),
+        from: env('REPORT_FROM') || "Tyler's Travel <onboarding@resend.dev>", to: to.split(',').map((s) => s.trim()),
         subject: `${report.preview ? '[Preview] ' : ''}Your ${monthName(report.month)} trip deals from ${report.from || 'Seoul'}`, html: report.html, text: report.text,
       }),
     });
@@ -714,7 +714,7 @@ function renderHTML(r) {
   </div>`;
   return `<!doctype html><html><body style="margin:0;background:#f5f5f3;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1a1a1a">
 <div style="max-width:720px;margin:0 auto;padding:24px 16px">
-  <div style="font-size:13px;color:#777">TravelWatch monthly report${r.preview ? ' · PREVIEW (no new searches)' : ''}</div>
+  <div style="font-size:13px;color:#777">Tyler’s Travel monthly report${r.preview ? ' · PREVIEW (no new searches)' : ''}</div>
   <h1 style="font-size:24px;margin:4px 0 6px">${week ? 'Vacations' : 'Trips'} from ${esc(r.from || 'Seoul')} · ${monthName(r.month)}</h1>
   ${week ? `<div style="font-size:13px;color:#555;margin-bottom:4px">One-week trips (with a two-week total), cheapest first. Places you have already been are left out.</div>` : ''}
   <div style="font-size:13px;color:#555">Researched ${ts(r.generatedAt)} · ${r.items.length} destinations · ${r.serpUsed} SerpApi searches used${r.fx ? ` · USD at ${r.fx.rate.toFixed(6)} per won (${r.fx.date})` : ''}</div>
@@ -737,7 +737,7 @@ function renderHTML(r) {
   ${r.items.map(dest).join('')}
 
   <div style="font-size:12px;color:#777;line-height:1.5;margin-top:20px">
-    <b>How to read this.</b> ${pill('live')} fetched during this report. ${pill('cached')} a stored price: Aviasales fares other travellers found, or a hostel price TravelWatch checked in an earlier month (to save searches it re-checks a destination when that price is over ${r.maxAge} days old or the destination looks promising). ${pill('estimate')} a calculation, not a fare. ${pill('guide')} food, local transport and entry fees are TravelWatch's typical budget figures (reviewed ${GUIDE_REVIEWED}), not live prices; foreign amounts are converted at ${r.fx && r.fx.per && Object.keys(r.fx.per).length ? "today's rate" : 'a rough fixed rate'}. ${pill('timetable')} the schedule is live but the fare must be checked on the booking site.
+    <b>How to read this.</b> ${pill('live')} fetched during this report. ${pill('cached')} a stored price: Aviasales fares other travellers found, or a hostel price Tyler’s Travel checked in an earlier month (to save searches it re-checks a destination when that price is over ${r.maxAge} days old or the destination looks promising). ${pill('estimate')} a calculation, not a fare. ${pill('guide')} food, local transport and entry fees are Tyler’s Travel’s typical budget figures (reviewed ${GUIDE_REVIEWED}), not live prices; foreign amounts are converted at ${r.fx && r.fx.per && Object.keys(r.fx.per).length ? "today's rate" : 'a rough fixed rate'}. ${pill('timetable')} the schedule is live but the fare must be checked on the booking site.
     ${week ? 'Flights only: driving, Amtrak and intercity buses have no free price feed.' : 'Ferries are not compared: no ferry operator offers a price feed.'} Prices can change before you book.
     ${r.problems.length ? `<br><br><b>Sources that failed this month:</b> ${r.problems.slice(0, 6).map(esc).join(' · ')}` : ''}
   </div>

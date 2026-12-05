@@ -48,4 +48,4 @@ http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
     res.end(data);
   });
-}).listen(port, () => console.log(`TravelWatch running at http://localhost:${port}`));
+}).listen(port, () => console.log(`Tyler’s Travel running at http://localhost:${port}`));

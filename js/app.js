@@ -282,7 +282,76 @@
     const launch = `<section class="card launch"><div class="launch-txt"><b>Find something new to watch</b><span class="muted">Compare flights, trains, buses, stays and attractions, then track the ones you like.</span></div>
       <div class="launch-btns">${[['flight', 'Flights', 'plane'], ['train', 'Trains', 'train'], ['bus', 'Buses', 'bus'], ['stay', 'Stays', 'bed'], ['attraction', 'Attractions', 'ticket']].map(([k, l, ic]) =>
         `<a class="btn btn-sm" href="#search" data-action="go-search" data-cat="${k}">${icon(ic)}${l}</a>`).join('')}</div></section>`;
-    return `${noticeBar()}${quick}${stats}${launch}${analytics}${trackersTable(list)}`;
+    return `${heroBanner()}${travelGallery()}${noticeBar()}${quick}${stats}${launch}${analytics}${trackersTable(list)}`;
+  }
+
+  // Dashboard banner: a drawing of a rainforest waterfall pool with two Puerto Rico flags hanging straight.
+  let heroSvg = '';
+  function heroScene() {
+    if (heroSvg) return heroSvg;
+    let seed = 7;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const f = (n) => n.toFixed(1);
+    const greens = ['#2f6b35', '#3d8340', '#275a2d', '#4f9a4a', '#1f4a26', '#5aa85a'];
+    let canopy = '', leaves = '', rain = '';
+    for (let i = 0; i < 70; i++) canopy += `<ellipse cx="${f(450 + rnd() * 760)}" cy="${f(rnd() * 170)}" rx="${f(30 + rnd() * 60)}" ry="${f(20 + rnd() * 40)}" fill="${greens[i % 6]}" opacity=".9"/>`;
+    for (let i = 0; i < 25; i++) canopy += `<ellipse cx="${f(rnd() * 520)}" cy="${f(rnd() * 320)}" rx="${f(12 + rnd() * 30)}" ry="${f(6 + rnd() * 14)}" fill="${greens[(i + 2) % 6]}" opacity=".85"/>`;
+    const leaf = (x, y, s, rot, c) => `<path d="M0 0C${f(12 * s)} ${f(-10 * s)} ${f(34 * s)} ${f(-8 * s)} ${f(46 * s)} 0C${f(34 * s)} ${f(8 * s)} ${f(12 * s)} ${f(10 * s)} 0 0Z" fill="${c}" transform="translate(${f(x)} ${f(y)}) rotate(${f(rot)})"/>`;
+    for (let i = 0; i < 26; i++) leaves += leaf(1000 + rnd() * 200, 80 + rnd() * 200, 0.8 + rnd(), -160 + rnd() * 120, greens[i % 6]);
+    for (let i = 0; i < 14; i++) leaves += leaf(rnd() * 160, 230 + rnd() * 110, 0.7 + rnd() * 0.8, -40 + rnd() * 80, greens[(i + 3) % 6]);
+    for (let i = 0; i < 10; i++) leaves += leaf(540 + rnd() * 120, 180 + rnd() * 60, 0.6 + rnd() * 0.5, -120 + rnd() * 90, greens[(i + 1) % 6]);
+    for (let i = 0; i < 180; i++) { const x = rnd() * 1200, y = rnd() * 340; rain += `<line x1="${f(x)}" y1="${f(y)}" x2="${f(x - 2)}" y2="${f(y + 7)}" stroke="#e9f6ff" stroke-width="1"/>`; }
+    for (let i = 0; i < 60; i++) rain += `<ellipse cx="${f(520 + rnd() * 680)}" cy="${f(296 + rnd() * 40)}" rx="${f(3 + rnd() * 5)}" ry="1" fill="none" stroke="#d7f1ec" stroke-width=".8" opacity=".7"/>`;
+    const star = (cx, cy, R) => Array.from({ length: 10 }, (_, i) => { const r = i % 2 ? R * 0.382 : R, a = -Math.PI / 2 + i * Math.PI / 5; return f(cx + r * Math.cos(a)) + ',' + f(cy + r * Math.sin(a)); }).join(' ');
+    const flag = (x, y, w, h, blue) => [0, 1, 2, 3, 4].map((i) => `<rect x="${x}" y="${f(y + i * h / 5)}" width="${w}" height="${f(h / 5 + 0.3)}" fill="${i % 2 ? '#fff' : '#e8403a'}"/>`).join('')
+      + `<polygon points="${x},${y} ${f(x + w * 0.42)},${y + h / 2} ${x},${y + h}" fill="${blue}"/><polygon points="${star(x + w * 0.15, y + h / 2, h * 0.17)}" fill="#fff"/>`
+      + `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="none" stroke="rgba(0,0,0,.25)"/><circle cx="${x + 3}" cy="${y}" r="2.5" fill="#2a241b"/><circle cx="${x + w - 3}" cy="${y}" r="2.5" fill="#2a241b"/>`;
+    heroSvg = `<svg viewBox="0 0 1200 340" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <defs>
+        <linearGradient id="hs-sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2f4a2c"/><stop offset="1" stop-color="#16261a"/></linearGradient>
+        <linearGradient id="hs-pool" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6cc2b3"/><stop offset="1" stop-color="#2d7f78"/></linearGradient>
+        <linearGradient id="hs-fall" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset="1" stop-color="#dff5ff" stop-opacity=".75"/></linearGradient>
+        <linearGradient id="hs-shade" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#07110d" stop-opacity=".85"/><stop offset=".38" stop-color="#07110d" stop-opacity=".2"/><stop offset=".5" stop-color="#07110d" stop-opacity="0"/></linearGradient>
+        <linearGradient id="hs-bottom" x1="0" y1="0" x2="0" y2="1"><stop offset=".55" stop-color="#07110d" stop-opacity="0"/><stop offset="1" stop-color="#07110d" stop-opacity=".6"/></linearGradient>
+        <filter id="hs-soft"><feGaussianBlur stdDeviation="1.2"/></filter>
+      </defs>
+      <rect width="1200" height="340" fill="url(#hs-sky)"/>${canopy}
+      <path d="M760 120L900 90L1010 140L1200 110L1200 300L960 290L830 250Z" fill="#3b3d35"/><path d="M880 170L980 160L1060 200L1000 250L900 240Z" fill="#2d2f29"/>
+      <path d="M560 200Q640 170 760 190L820 250L620 260Z" fill="#7a4a33"/>
+      <path d="M0 0L470 0L520 60L540 180L600 260L560 340L0 340Z" fill="#45463e"/>
+      <path d="M60 40L200 30L260 120L180 200L80 170ZM300 150L420 130L470 220L380 280L290 250Z" fill="#38392f"/>
+      <path d="M520 60L540 180L600 260L575 300L470 250L430 120Z" fill="#8a5a3e" opacity=".55"/>
+      <path d="M478 -10C500 60 520 130 548 190C566 232 592 268 606 292L668 294C640 262 616 226 600 184C578 124 560 60 548 -10Z" fill="url(#hs-fall)" opacity=".95"/>
+      <path d="M500 -10C520 60 540 130 566 190M522 -10C540 70 560 140 584 200M536 -10C552 60 572 130 596 196" stroke="#cdeefc" stroke-width="2" fill="none" opacity=".8"/>
+      <g fill="#fff" opacity=".6"><circle cx="560" cy="120" r="3"/><circle cx="590" cy="170" r="2.5"/><circle cx="545" cy="210" r="2"/><circle cx="620" cy="240" r="3"/><circle cx="600" cy="262" r="4"/><circle cx="650" cy="280" r="3"/></g>
+      <path d="M520 292Q760 268 1200 290L1200 340L470 340Z" fill="url(#hs-pool)"/>
+      <ellipse cx="625" cy="296" rx="70" ry="9" fill="#fff" opacity=".55" filter="url(#hs-soft)"/>
+      <path d="M800 300Q790 248 840 236Q900 228 930 262Q950 300 900 310Q840 316 800 300Z" fill="#4b4c44"/><path d="M830 250Q870 240 905 258" stroke="#6f705f" stroke-width="3" fill="none"/>
+      <rect x="660" y="40" width="6" height="190" fill="#5c4a35"/><rect x="868" y="20" width="6" height="200" fill="#5c4a35"/>
+      <line x1="663" y1="112" x2="871" y2="112" stroke="#2a241b" stroke-width="2"/>
+      ${flag(690, 112, 72, 48, '#41a9e6')}${flag(778, 112, 72, 48, '#1e5fd6')}
+      ${leaves}<g opacity=".55">${rain}</g>
+      <rect width="1200" height="340" fill="url(#hs-shade)"/><rect width="1200" height="340" fill="url(#hs-bottom)"/>
+    </svg>`;
+    return heroSvg;
+  }
+  const TRAVELS = [
+    { file: 'puerto-rico-waterfall', place: 'Puerto Rico', alt: 'Rainforest waterfall in Puerto Rico with two Puerto Rican flags' },
+    { file: 'yosemite-valley', place: 'Yosemite National Park', alt: 'Looking down Yosemite Valley from a cliff' },
+    { file: 'yosemite-el-capitan', place: 'El Capitan, Yosemite', alt: 'El Capitan rising above the trees in Yosemite' },
+    { file: 'london-big-ben', place: 'Big Ben, London', alt: 'Tyler at a red telephone box by Big Ben in London' },
+  ];
+  function travelGallery() {
+    const cards = TRAVELS.map((p, i) => `<button class="trip-photo" data-action="photo" data-i="${i}" aria-label="View ${esc(p.place)} photo">
+      <img src="img/travels/${p.file}-sm.webp" alt="${esc(p.alt)}" loading="lazy" width="640" height="480"><span>${esc(p.place)}</span></button>`).join('');
+    return `<section class="travel-gallery" aria-label="My travels"><h2 class="section-t">My travels</h2><div class="tg-row">${cards}</div></section>`;
+  }
+  function heroBanner() {
+    return `<section class="home-hero" aria-label="Welcome">${heroScene()}
+      <div class="hero-copy"><h2>Where to next?</h2>
+        <p>Find your next trip, cheapest first: flights, places to stay and what to book ahead.</p>
+        <div class="hero-btns"><a class="hero-btn red" href="#search">Start a search</a><a class="hero-btn" href="#preferences">Monthly trip report</a><a class="hero-btn" href="#trips">My trips</a></div>
+      </div></section>`;
   }
 
   function noticeBar() {
@@ -468,7 +537,7 @@
     if (!sg) return `<section class="card">${head}<div class="empty">Loading ticket availability…</div></section>`;
     const fresh = L.feed ? `Feed updated ${rel(L.feed.generated_at)}` : '';
     const bar = `<div class="feed-bar"><span>${fresh}${L.checkedAt ? ` · checked ${L.checkedAt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}` : ''}</span>
-      <span class="muted">${t.monitoring ? `Checks every ${plural(S.prefs.checkEvery, 'minute')} while TravelWatch is open` : 'Monitoring paused: no new checks'}</span>
+      <span class="muted">${t.monitoring ? `Checks every ${plural(S.prefs.checkEvery, 'minute')} while Tyler’s Travel is open` : 'Monitoring paused: no new checks'}</span>
       ${!t.notify ? '<span class="pill neutral">' + icon('bellOff') + 'Alerts off, still monitoring</span>' : ''}
       <a class="link spacer" href="${Sagrada.BOOKING_URL}" target="_blank" rel="noopener">Official ticket shop ${icon('external')}</a></div>`;
     const tiles = `<div class="date-tiles">${sg.rows.map((r) => {
@@ -485,7 +554,7 @@
       <div class="card-h" style="border-top:1px solid var(--line)"><h3>Availability calendar</h3><span class="sub">Click a date to watch or stop watching it</span></div>
       ${calendarMonths(t)}
       <div class="cal-legend"><span><i class="sw" style="background:var(--good-bg);border:1px solid var(--good)"></i>On sale</span><span><i class="sw" style="background:var(--bad-bg)"></i>Sold out</span><span><i class="sw" style="background:var(--hover)"></i>Closed or not released</span><span><i class="sw" style="box-shadow:inset 0 0 0 2px var(--ink)"></i>Watching</span></div>
-      <p class="attrib">Availability data: Sagrada Watcher (<a class="link" href="https://www.sagradawatcher.com/availability" target="_blank" rel="noopener">sagradawatcher.com</a>), CC BY 4.0, an independent tool not affiliated with the Sagrada Família. The feed can lag the official shop by a few minutes. TravelWatch never books or pays; you buy tickets yourself on the official site. For alerts while this page is closed, run the Cloudflare worker from your <a class="link" href="https://github.com/tylerduzcode/Sagrada-Famalia-Tracker" target="_blank" rel="noopener">Sagrada-Famalia-Tracker</a> with the same ntfy topic.</p>
+      <p class="attrib">Availability data: Sagrada Watcher (<a class="link" href="https://www.sagradawatcher.com/availability" target="_blank" rel="noopener">sagradawatcher.com</a>), CC BY 4.0, an independent tool not affiliated with the Sagrada Família. The feed can lag the official shop by a few minutes. Tyler’s Travel never books or pays; you buy tickets yourself on the official site. For alerts while this page is closed, run the Cloudflare worker from your <a class="link" href="https://github.com/tylerduzcode/Sagrada-Famalia-Tracker" target="_blank" rel="noopener">Sagrada-Famalia-Tracker</a> with the same ntfy topic.</p>
     </section>`;
   }
 
@@ -601,7 +670,7 @@
       ['Deal status', tonePill(m.deal.label, m.deal.tone)], ['Maximum you would pay', t.maxPrice ? money(t.maxPrice) : '—'],
       ['Journey', t.multiCity ? `${plural(t.multiCity.length, 'flight')} · ${t.legs.filter((l) => !l.pending).length} chosen${t.baggage ? `<br><span class="muted">First flight: ${esc(t.baggage)}</span>` : ''}` : `${t.durMin ? durText(t.durMin) : '—'}${t.transfers != null ? ' · ' + (t.transfers ? plural(t.transfers, t.kind === 'flight' ? 'stop' : 'transfer') : t.kind === 'flight' ? 'nonstop' : 'direct') : ''}${t.baggage ? `<br><span class="muted">${esc(t.baggage)}</span>` : ''}`], ['Days to departure', String(daysUntil(t.date))],
     ];
-    const histNote = t.demo ? 'Demo history' : `${plural(m.n, 'price')} recorded by TravelWatch${m.n === 1 ? '. A point is added each time it checks or you log a price' : ''}`;
+    const histNote = t.demo ? 'Demo history' : `${plural(m.n, 'price')} recorded by Tyler’s Travel${m.n === 1 ? '. A point is added each time it checks or you log a price' : ''}`;
     const ref = t.refHistory && t.refHistory.length > 2 ? `<section class="card"><div class="card-h"><h2>Route price history</h2><span class="sub">Lowest fare Google Flights saw for this route and date, by day (historical observations)</span>${t.insights ? tonePill(`Prices are ${t.insights.level}`, t.insights.level === 'low' ? 'good' : t.insights.level === 'high' ? 'bad' : 'neutral') : ''}</div>
         <div class="fig" data-refchart="${esc(t.id)}"></div>${t.insights && t.insights.range ? `<p class="chart-foot">Usually ${money(t.insights.range[0])}–${money(t.insights.range[1])} when you tracked it.</p>` : ''}</section>` : '';
     return header + `
@@ -627,7 +696,7 @@
     if (!prov) return 'Prices you log are recorded and checked against your target.';
     if (prov.id === 'transitous') return 'Checks once a day that this connection still runs. Fares come from what you log.';
     if (prov.id === 'wikipedia') return 'Keeps your dates and reminds you. There is no live ticket feed for this attraction.';
-    return `Re-checks ${esc(prov.name)} every ${plural(S.prefs.providerEvery, 'hour')} while TravelWatch is open.`;
+    return `Re-checks ${esc(prov.name)} every ${plural(S.prefs.providerEvery, 'hour')} while Tyler’s Travel is open.`;
   }
 
   function sourceInfo(t, prov) {
@@ -787,7 +856,7 @@
           <div><span class="muted" style="font-size:12.5px">Preview on your phone</span>
             <div class="phone-preview" style="margin-top:6px"><span class="app-ic">${icon('bell')}</span><div><b>Sagrada Família tickets open!</b>Tue, Dec 29: tickets came back just now (11:30, 12:15). Tap to book on the official site.</div></div></div>
         </div></div></section>
-      <section class="pref-section"><div><h2>Browser alerts</h2><p>Desktop notifications while TravelWatch is open in this browser.</p></div>
+      <section class="pref-section"><div><h2>Browser alerts</h2><p>Desktop notifications while Tyler’s Travel is open in this browser.</p></div>
         <div class="card pref-rows">${row('Show browser notifications', perm === 'denied' ? 'Blocked. Allow notifications for this site in your browser settings.' : perm === 'unsupported' ? 'This browser does not support notifications.' : 'Uses your browser’s permission prompt.',
           perm === 'granted' ? tog('browserPush', P.browserPush, 'Browser notifications') : `<button class="btn btn-sm" data-action="enable-browser" ${perm === 'denied' || perm === 'unsupported' ? 'disabled' : ''}>Enable</button>`)}</div></section>
       <section class="pref-section"><div><h2>What to send</h2><p>Turning a type off keeps it in your notification list but sends no push.</p></div>
@@ -806,7 +875,7 @@
           ${row('To', '', `<input type="time" data-pref="quiet.to" value="${P.quiet.to}" style="width:130px" aria-label="Quiet hours end">`)}
           ${row('Ticket openings ignore quiet hours', 'Sagrada tickets usually sell out again within minutes', tog('urgentBypass', P.urgentBypass, 'Urgent bypass'))}
         </div></section>
-      <section class="pref-section"><div><h2>Checking</h2><p>TravelWatch checks the ticket feed while it is open. For alerts when it is closed, deploy the Cloudflare worker from your Sagrada-Famalia-Tracker repo with the same ntfy topic.</p></div>
+      <section class="pref-section"><div><h2>Checking</h2><p>Tyler’s Travel checks the ticket feed while it is open. For alerts when it is closed, deploy the Cloudflare worker from your Sagrada-Famalia-Tracker repo with the same ntfy topic.</p></div>
         <div class="card pref-rows">${row('Check ticket availability every', '', `<select data-pref="checkEvery" style="width:140px" aria-label="Check frequency">${[1, 5, 15, 30].map((n) => `<option value="${n}" ${P.checkEvery === n ? 'selected' : ''}>${plural(n, 'minute')}</option>`).join('')}</select>`)}
           ${row('Re-check tracked prices every', 'Flights, stays and tickets from keyed providers. Each check uses one search from your provider allowance.', `<select data-pref="providerEvery" style="width:140px" aria-label="Price check frequency">${[3, 6, 12, 24].map((n) => `<option value="${n}" ${P.providerEvery === n ? 'selected' : ''}>${plural(n, 'hour')}</option>`).join('')}</select>`)}</div></section>
       ${providersSection()}
@@ -877,7 +946,7 @@
   }
   const monthLabel = (m) => new Date(m + '-15T12:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
   function reportSection() {
-    const head = `<div><h2>Monthly trip report</h2><p>On report day TravelWatch researches trips, ranks them and emails a summary: weekend trips from Seoul (trains, express buses, flights, hostels), then from the month you choose, week-long and two-week vacations from Minneapolis (flights and hostels, cheapest first, leaving out places you have been). Food and sights come from guide figures. It runs on Netlify on its own; the app does not need to be open.</p></div>`;
+    const head = `<div><h2>Monthly trip report</h2><p>On report day Tyler’s Travel researches trips, ranks them and emails a summary: weekend trips from Seoul (trains, express buses, flights, hostels), then from the month you choose, week-long and two-week vacations from Minneapolis (flights and hostels, cheapest first, leaving out places you have been). Food and sights come from guide figures. It runs on Netlify on its own; the app does not need to be open.</p></div>`;
     if (!rep.loaded) return `<section class="pref-section" id="report">${head}<div class="card empty">Loading…</div></section>`;
     if (!rep.ok) return `<section class="pref-section" id="report">${head}<div class="card empty">The report runs on the server, so it needs the Netlify deploy or <code>node serve.js</code>.</div></section>`;
     const c = rep.config, k = rep.keys || {}, job = rep.job;
@@ -928,7 +997,7 @@
     else html = ({ dashboard: viewDashboard, search: SearchUI.view, trackers: viewTrackers, deals: viewDeals, tickets: viewTickets, trips: viewTrips, budget: viewBudget, alerts: viewAlerts, preferences: viewPrefs }[r] || viewDashboard)();
     const t = r.startsWith('tracker-') ? T(r.slice(8)) : null;
     $('#page-title').textContent = t ? t.short || t.name : TITLES[r] || 'Dashboard';
-    document.title = (t ? t.short || t.name : TITLES[r] || 'Dashboard') + ' · TravelWatch';
+    document.title = (t ? t.short || t.name : TITLES[r] || 'Dashboard') + ' · Tyler’s Travel';
     $('#view').innerHTML = html;
     renderNav(r);
     mountCharts();
@@ -1269,7 +1338,7 @@
     const KINDS = [['flight', 'Flight'], ['train', 'Train'], ['bus', 'Bus'], ['stay', 'Stay'], ['tickets', 'Tickets']];
     const v = t || preset || {};
     const tripOpts = `<option value="">No trip</option>${S.trips.map((x) => `<option value="${esc(x.id)}" ${v.trip === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}`;
-    const kindSeg = isNew ? `<p class="muted" style="font-size:13px">For providers TravelWatch can search, use <a class="link" href="#search" data-close>Search</a> and Track price instead. Manual trackers record the prices you log.</p>
+    const kindSeg = isNew ? `<p class="muted" style="font-size:13px">For providers Tyler’s Travel can search, use <a class="link" href="#search" data-close>Search</a> and Track price instead. Manual trackers record the prices you log.</p>
       <div class="seg kind-seg" role="group" aria-label="Type">${KINDS.map(([k, l]) => `<button type="button" data-kind="${k}" aria-pressed="${kind === k}">${l}</button>`).join('')}</div>` : '';
     const fields = (k) => {
       const common = `<label class="field"><span>Name</span><input type="text" name="name" required value="${esc(v.name || '')}" placeholder="${k === 'flight' ? 'Minneapolis to Rome' : k === 'train' || k === 'bus' ? 'Prague to Vienna' : k === 'stay' ? 'Hostel or apartment name' : 'Attraction name'}"></label>`;
@@ -1296,7 +1365,7 @@
     const body = `${kindSeg}<form id="tform" class="stack-v" style="gap:12px" novalidate><div id="tfields">${fields(kind)}</div>
       <label class="field"><span>Trip</span><select name="trip">${tripOpts}</select></label>
       <p id="ferr" class="bad" style="font-size:13px" hidden></p>
-      ${isNew ? '<p class="muted" style="font-size:12.5px">Your price is saved as the first observation. Use “Log a price” on the tracker whenever you check again; TravelWatch alerts you when one reaches your target.</p>' : ''}</form>`;
+      ${isNew ? '<p class="muted" style="font-size:12.5px">Your price is saved as the first observation. Use “Log a price” on the tracker whenever you check again; Tyler’s Travel alerts you when one reaches your target.</p>' : ''}</form>`;
     const foot = `<button class="btn" data-close>Cancel</button><button class="btn btn-primary" form="tform" type="submit">${isNew ? 'Create tracker' : 'Save changes'}</button>`;
     let curKind = kind;
     openSheet(isNew ? 'New tracker' : 'Edit tracker', body, foot, (scrim) => {
@@ -1465,6 +1534,11 @@
         closeSheet();
         try { await repPost({ action: 'run', send: true }); toast('Report started.'); await loadReport(); repPump(); } catch (e) { toast(e.message); }
         break;
+      case 'photo': {
+        const p = TRAVELS[+d.i];
+        if (p) openSheet(p.place, `<img class="photo-full" src="img/travels/${p.file}.webp" alt="${esc(p.alt)}">`);
+        break;
+      }
       case 'rep-continue': repPump(); break;
       case 'rep-cancel':
         try { await repPost({ action: 'cancel' }); toast('Report cancelled.'); await loadReport(); } catch (e) { toast(e.message); }
@@ -1478,7 +1552,7 @@
       }
       case 'test-push': {
         a.disabled = true;
-        const ok = await ntfy('TravelWatch test', 'Push notifications are working. You will get price drops and ticket openings here.', { priority: 3, tags: ['white_check_mark'] });
+        const ok = await ntfy('Tyler’s Travel test', 'Push notifications are working. You will get price drops and ticket openings here.', { priority: 3, tags: ['white_check_mark'] });
         a.disabled = false;
         toast(ok ? 'Test sent. Check the ntfy app on your phone.' : 'Could not reach ntfy. Check the topic and server.');
         break;

@@ -2,22 +2,25 @@
 VOICE   calm, exact, quietly confident; a tool you keep open all day
 IDEA    a departures board crossed with a ledger: rows of watched items, each with a clear verdict
 PICTURE the price chart: history, target, average, lowest, with the deal zone tinted under the target
-COLOUR  warm-neutral paper and graphite ink; one green for "good deal", amber for "watch", red for "rising"
+COLOUR  Puerto Rico: rainforest greens, flag red for actions, flag blue for selection; green still means "good deal"
 TYPE    Geist with tabular figures; four sizes; sentence-case labels
 LAYOUT  fixed sidebar, 1240px content, cards with hairline borders; phone: bottom tabs and quick tracker strip
 */
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#f7f7f5, #0f1012);
-  --panel: light-dark(#ffffff, #16171a);
-  --panel-2: light-dark(#fafaf8, #1b1c20);
-  --ink: light-dark(#17181b, #ececee);
-  --ink-2: light-dark(#3a3c42, #c9cace);
-  --muted: light-dark(#6c6e75, #93959c);
-  --line: light-dark(#e6e5e1, #26282d);
-  --line-2: light-dark(#d9d8d3, #33353b);
-  --hover: light-dark(#f1f1ee, #1f2024);
-  --accent: light-dark(#2c63c9, #6f9cf0);
+  --bg: light-dark(#f6f8f3, #0b1512);
+  --panel: light-dark(#ffffff, #101d19);
+  --panel-2: light-dark(#eff4ec, #0d1916);
+  --ink: light-dark(#13201a, #eef3ef);
+  --ink-2: light-dark(#2e3d35, #c6d3cc);
+  --muted: light-dark(#62736a, #8fa39a);
+  --line: light-dark(#dde6dd, #1d302a);
+  --line-2: light-dark(#cbd8cd, #2a4239);
+  --hover: light-dark(#e8f0e5, #16271f);
+  --accent: light-dark(#1e5fd6, #5bb4f0);
+  --pr-red: light-dark(#d7322c, #e8403a);
+  --pr-blue: light-dark(#1e5fd6, #41a9e6);
+  --sand: light-dark(#d9a441, #f2d49b);
   --good: light-dark(#13804a, #45c07f);
   --good-bg: light-dark(#e8f5ee, #12291d);
   --warn: light-dark(#a35a06, #e3a052);
@@ -62,18 +65,18 @@ p { margin: 0 }
   position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 14px;
   padding: 16px 12px; border-right: 1px solid var(--line); background: var(--panel-2);
 }
-.brand { display: flex; align-items: center; gap: 9px; font-weight: 650; font-size: 15px; padding: 4px 6px }
-.brand-mark { width: 26px; height: 26px; flex: none }
-.brand-mark rect { fill: var(--btn-ink) }
-.brand-mark circle { fill: none; stroke: var(--btn-on); stroke-width: 2.4 }
-.brand-mark path { fill: none; stroke: #39c07f; stroke-width: 2.4; stroke-linecap: round }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; padding: 4px 6px }
+.brand-mark { width: 32px; height: 32px; flex: none }
+.brand-txt { display: grid; line-height: 1.25 }
+.brand-txt small { font-size: 11px; font-weight: 500; color: var(--muted) }
+.flag-stripe { height: 4px; margin: -4px 6px 0; border-radius: 4px; background: repeating-linear-gradient(90deg, var(--pr-red) 0 20%, light-dark(#e9ece6, #fff) 20% 40%); opacity: .9 }
 .side-nav { display: flex; flex-direction: column; gap: 1px }
 .side-nav a {
   display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: var(--r-s);
   color: var(--ink-2); font-weight: 500;
 }
 .side-nav a:hover { background: var(--hover) }
-.side-nav a[aria-current=page] { background: var(--hover); color: var(--ink) }
+.side-nav a[aria-current=page] { background: var(--hover); color: var(--ink); box-shadow: inset 3px 0 0 var(--pr-blue) }
 .side-nav a[aria-current=page] .i { color: var(--ink) }
 .side-nav .i { color: var(--muted) }
 .side-nav .count { margin-left: auto; font-size: 12px; color: var(--muted) }
@@ -122,8 +125,8 @@ p { margin: 0 }
   cursor: pointer; white-space: nowrap;
 }
 .btn:hover { background: var(--hover) }
-.btn-primary { background: var(--btn-ink); color: var(--btn-on); border-color: var(--btn-ink) }
-.btn-primary:hover { background: color-mix(in srgb, var(--btn-ink) 86%, var(--bg)) }
+.btn-primary { background: var(--pr-red); color: #fff; border-color: var(--pr-red) }
+.btn-primary:hover { background: color-mix(in srgb, var(--pr-red) 86%, #000) }
 .btn-danger { color: var(--bad) }
 .btn-danger.solid { background: var(--bad); border-color: var(--bad); color: #fff }
 .btn-block { width: 100% }
@@ -182,6 +185,33 @@ textarea { height: auto; padding: 8px 10px; resize: vertical }
 .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 20px }
 .stat { padding: 14px 16px; display: grid; gap: 4px; text-align: left; cursor: pointer }
 .stat:hover { border-color: var(--line-2) }
+.stats .stat { border-top: 3px solid var(--pr-blue) }
+.stats .stat:nth-child(2) { border-top-color: var(--good) }
+.stats .stat:nth-child(3) { border-top-color: var(--pr-red) }
+.stats .stat:nth-child(4) { border-top-color: var(--sand) }
+
+/* ---------- dashboard banner: rainforest waterfall with Puerto Rico flags ---------- */
+.home-hero { position: relative; height: 300px; margin-bottom: 20px; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: #16261a; color: #fff }
+.home-hero svg { position: absolute; inset: 0; width: 100%; height: 100% }
+.hero-copy { z-index: 1; position: absolute; left: 26px; bottom: 22px; right: 26px; max-width: 440px }
+.home-hero h2 { font-size: 28px; line-height: 1.15; letter-spacing: -.02em; margin-bottom: 6px; text-shadow: 0 2px 12px rgba(0, 0, 0, .5) }
+.home-hero p { color: #e2ece6; margin-bottom: 14px; text-shadow: 0 1px 8px rgba(0, 0, 0, .6) }
+.hero-btns { display: flex; gap: 8px; flex-wrap: wrap }
+.hero-btn { display: inline-flex; align-items: center; height: 32px; padding: 0 13px; border-radius: 999px; font-weight: 600; font-size: 13px; color: #fff; background: rgba(10, 20, 17, .7); border: 1px solid rgba(255, 255, 255, .2); backdrop-filter: blur(4px) }
+.hero-btn:hover { background: rgba(10, 20, 17, .85) }
+.hero-btn.red { background: #e8403a; border-color: #e8403a }
+.travel-gallery { margin: 0 0 18px }
+.travel-gallery .section-t { font-size: 15px; margin: 0 0 10px }
+.tg-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px }
+.trip-photo { position: relative; padding: 0; border: 0; border-radius: 12px; overflow: hidden; cursor: zoom-in; aspect-ratio: 4 / 3; background: var(--line); box-shadow: var(--shadow, none) }
+.trip-photo img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .25s }
+.trip-photo:hover img, .trip-photo:focus-visible img { transform: scale(1.04) }
+.trip-photo span { position: absolute; left: 0; right: 0; bottom: 0; padding: 18px 10px 8px; color: #fff; font-weight: 600; font-size: 13px; text-align: left; background: linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, .65)) }
+.photo-full { width: 100%; height: auto; border-radius: 10px; display: block }
+@media (max-width: 600px) {
+  .tg-row { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; gap: 10px; padding-bottom: 4px }
+  .trip-photo { flex: 0 0 72%; scroll-snap-align: start }
+}
 .stat .k { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 6px }
 .stat .v { font-size: 26px; font-weight: 600; letter-spacing: -.02em; line-height: 1.15 }
 .stat .d { font-size: 12.5px; color: var(--muted) }
@@ -426,6 +456,9 @@ th.num, td.num { text-align: right }
 }
 @media (max-width: 1100px) {
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .home-hero { height: 250px }
+  .home-hero h2 { font-size: 22px }
+  .home-hero p { font-size: 13px }
   .analytics { grid-template-columns: minmax(0, 1fr) }
   .analytics .chart-col { border-right: 0; border-bottom: 1px solid var(--line) }
   .side-stats { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) }
@@ -470,6 +503,11 @@ th.num, td.num { text-align: right }
   body { font-size: 15px }
   .search { display: none }
   .stats { gap: 10px }
+  /* phone: shift the scene so the flags sit above the text, and darken behind the text */
+  .home-hero { height: 300px }
+  .home-hero svg { width: auto; left: -425px }
+  .home-hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(rgba(7, 17, 13, 0) 40%, rgba(7, 17, 13, .85)) }
+  .hero-copy { left: 16px; right: 16px; bottom: 16px }
   .stat { padding: 12px }
   .stat .v { font-size: 22px }
   .fig { height: 240px }
